@@ -36,7 +36,12 @@ public static class MenuSkin
         (["gta", "none", "vanilla"], "GTA V", null, null, null),
         (["dark", "vmenudark", "vmenu-dark", "vmenu dark"], "Dark", "Dark", "themes/dark.css", "dark"),
         (["cartoon"], "Cartoon", "Cartoon", "themes/cartoon.css", "cartoon"),
+        ([GraphiteId], "Graphite", "Graphite", "themes/graphite.css", GraphiteId),
     ];
+
+    // Graphite shows the banner as a small logo tile beside the title, so it is the one skin that
+    // takes the server's own logo instead of its fixed picture.
+    private const string GraphiteId = "graphite";
 
     private const int MaxIdLength = 40;
 
@@ -87,7 +92,7 @@ public static class MenuSkin
             }
         }
 
-        ClientConfig.AddEventListenerFor([AppearanceSettings.Skin], Apply);
+        ClientConfig.AddEventListenerFor([AppearanceSettings.Skin, AppearanceSettings.Logo], Apply);
 
         Apply();
     }
@@ -209,9 +214,11 @@ public static class MenuSkin
 
         NuiTuning.SetTheme(skin.Theme);
 
-        Banner = skin.Banner;
+        Banner = string.Equals(skin.Id, GraphiteId, StringComparison.OrdinalIgnoreCase)
+            ? Logo() ?? skin.Banner
+            : skin.Banner;
 
-        MenuRegistry.ApplyBanner(skin.Banner);
+        MenuRegistry.ApplyBanner(Banner);
 
         try
         {
@@ -364,6 +371,48 @@ public static class MenuSkin
             + "ending in .png, .jpg or .webp.";
 
         return Skins[0].Banner;
+    }
+
+    /// <summary>
+    /// The server's logo for the Graphite skin, or null for vMenu's own. Takes a full https:// or
+    /// nui:// url, a path inside another resource ("my-assets/logo.png"), or the name of an image in
+    /// vMenu's own ui/menuapi-banners folder ("logo.png").
+    /// </summary>
+    private static string? Logo()
+    {
+        var raw = ClientConfig.Value(AppearanceSettings.Logo);
+        var value = raw.Trim();
+
+        if (value.Length == 0)
+        {
+            return null;
+        }
+
+        if (value.Length <= MaxPathLength && !value.Contains(".."))
+        {
+            if (value.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || value.StartsWith("nui://", StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+
+            if (IsImagePath(value) && !value.Contains("://") && !value.StartsWith('/') && !value.Contains('\\'))
+            {
+                var slash = value.IndexOf('/');
+
+                return slash < 0
+                    ? value
+                    : ResourceUrl(value[..slash], value[(slash + 1)..]);
+            }
+        }
+
+        Report(
+            raw,
+            $"{AppearanceSettings.Logo.Name} is set to '{raw}', which is not an image vMenu can show. Use a "
+            + "path inside one of your resources like 'my-assets/logo.png', or a full https:// url. "
+            + "Showing vMenu's own logo.");
+
+        return null;
     }
 
     private static bool IsImagePath(string value) =>
