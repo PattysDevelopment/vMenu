@@ -28,8 +28,12 @@ client_script 'client/struct_natives.lua'
 
 node_version '22'
 
+-- The wanted system's ND_Core and oxmysql bridge is Lua.
+lua54 'yes'
+
 -- Server assembly.
 server_scripts {
     'server/net_bridge.js',
+    'server/wanted_bridge.lua',
     'server/vMenu.Legacy.Core.Server.net.dll',
 }

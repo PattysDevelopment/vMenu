@@ -2,13 +2,25 @@ namespace vMenu.Enhanced.Data.Crime;
 
 public static class WantedEvents
 {
-    // Client to server: (suspectServerId, WantedCrime). Sent by a witness, never by the suspect, so a
+    // Client to server: (suspectServerId, WantedCrime, suspectMasked). Sent by a witness, never by the suspect, so a
     // suspect cannot hide their own crime by not reporting it. The server checks distance and routing bucket.
     public const string ReportWitness = "vMenu.Enhanced:Wanted:Witness";
 
     // Client to server, from on-duty police only: comma separated server ids of the wanted players this
     // officer has a clear line of sight to right now.
     public const string ReportSighting = "vMenu.Enhanced:Wanted:Sighting";
+
+    // Client to server, from a wanted player: their outfit just changed.
+    public const string ReportOutfit = "vMenu.Enhanced:Wanted:Outfit";
+
+    // Server only, from wanted_bridge.lua: (serverId, charid, hasSavedRow, heat, lastX, lastY, lastZ).
+    public const string CharacterLoaded = "vMenu.Enhanced:Wanted:CharacterLoaded";
+
+    // Server only, from wanted_bridge.lua: (serverId, charid).
+    public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
+
+    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ). Written to MariaDB.
+    public const string Save = "vMenu.Enhanced:Wanted:Save";
 
     // Server to on-duty police: (suspectServerId, name, crime, x, y, z, stars).
     public const string Dispatch = "vMenu.Enhanced:Wanted:Dispatch";

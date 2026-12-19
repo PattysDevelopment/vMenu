@@ -29,6 +29,16 @@ public static class PlayerWanted
 
     private const int SightMs = 1000;
 
+    private const int OutfitMs = 2000;
+
+    private const int MaskComponent = 1;
+
+    // Masks, tops, undershirts, legs, shoes, bags, vests and decals, then hats and glasses: what a witness
+    // would describe.
+    private static readonly int[] OutfitComponents = [1, 3, 4, 5, 6, 8, 9, 10, 11];
+
+    private static readonly int[] OutfitProps = [0, 1];
+
     private const int DispatchServices = 15;
 
     private const int DefaultCeiling = 5;
@@ -57,6 +67,8 @@ public static class PlayerWanted
 
     private static bool _suppressing;
 
+    private static string? _outfit;
+
     private static bool Enabled => ClientConfig.Value(WantedSettings.Enabled);
 
     private static bool LocalIsPolice => StateBags.Get<bool>(StateBags.LocalPlayerBag, PlayerStateKeys.LeoOnDuty);
@@ -73,12 +85,14 @@ public static class PlayerWanted
         var hud = TickRegistry.Register("Wanted.Hud", Hud, TickRate.Every(HudMs), () => Enabled, onStopped: StopSuppressing);
         var witness = TickRegistry.Register("Wanted.Witness", Witness, TickRate.PerFrame, () => Enabled);
         var sight = TickRegistry.Register("Wanted.Sight", Sight, TickRate.Every(SightMs), () => Enabled, onStopped: ClearSuspects);
+        var outfit = TickRegistry.Register("Wanted.Outfit", Outfit, TickRate.Every(OutfitMs), () => Enabled, onStopped: () => _outfit = null);
 
         ClientConfig.AddEventListenerFor([WantedSettings.Enabled], () =>
         {
             hud.Reevaluate();
             witness.Reevaluate();
             sight.Reevaluate();
+            outfit.Reevaluate();
         });
 
         Script.EventHandlers[WantedEvents.Dispatch] += new Action<int, string, int, float, float, float, int>(OnDispatch);
@@ -157,7 +171,7 @@ public static class PlayerWanted
             {
                 if (player.Ped == jacker && player.ServerId != myServerId)
                 {
-                    Report(player.ServerId, WantedCrime.Carjack, CarjackReportGapMs);
+                    Report(player.ServerId, WantedCrime.Carjack, CarjackReportGapMs, IsMasked(jacker));
                 }
             }
         }
@@ -188,7 +202,49 @@ public static class PlayerWanted
                 continue;
             }
 
-            Report(player.ServerId, crime, gap);
+            Report(player.ServerId, crime, gap, IsMasked(ped));
+        }
+    }
+
+    private static bool IsMasked(int ped) => API.GetPedDrawableVariation(ped, MaskComponent) > 0;
+
+    // Changing clothes while wanted is reported, and the server decides whether anybody could have seen it.
+    private static void Outfit()
+    {
+        var ped = API.PlayerPedId();
+
+        if (ped == 0)
+        {
+            return;
+        }
+
+        var parts = new List<int>(32) { (int)NativeFixer.GetEntityModel(ped) };
+
+        foreach (var component in OutfitComponents)
+        {
+            parts.Add(API.GetPedDrawableVariation(ped, component));
+            parts.Add(API.GetPedTextureVariation(ped, component));
+        }
+
+        foreach (var prop in OutfitProps)
+        {
+            parts.Add(NativeFixer.GetPedPropIndex(ped, prop, false));
+            parts.Add(API.GetPedPropTextureIndex(ped, prop));
+        }
+
+        var signature = string.Join(",", parts);
+        var previous = _outfit;
+
+        _outfit = signature;
+
+        if (previous is null || previous == signature)
+        {
+            return;
+        }
+
+        if (StateBags.Get<int>(StateBags.LocalPlayerBag, PlayerStateKeys.Wanted) > 0)
+        {
+            BaseScript.TriggerServerEvent(WantedEvents.ReportOutfit);
         }
     }
 
@@ -217,13 +273,22 @@ public static class PlayerWanted
         var myServerId = API.GetPlayerServerId(API.PlayerId());
         var myCoords = API.GetEntityCoords(me, true);
         var range = ClientConfig.Value(WantedSettings.SightRange);
+        var maskedRange = range * Math.Clamp(ClientConfig.Value(WantedSettings.MaskSightMultiplier), 0f, 1f);
         List<string>? seen = null;
 
         foreach (var player in PlayerRoster.All)
         {
             if (player.ServerId == myServerId
                 || Vector3.DistanceSquared(player.Position, myCoords) > range * range
-                || StateBags.GetPlayer<int>(player.ServerId, PlayerStateKeys.Wanted) <= 0
+                || StateBags.GetPlayer<int>(player.ServerId, PlayerStateKeys.Wanted) <= 0)
+            {
+                continue;
+            }
+
+            // A mask means getting closer before you can tell it is them.
+            var limit = IsMasked(player.Ped) ? maskedRange : range;
+
+            if (Vector3.DistanceSquared(player.Position, myCoords) > limit * limit
                 || !API.HasEntityClearLosToEntity(me, player.Ped, LosFlags))
             {
                 continue;
@@ -247,7 +312,7 @@ public static class PlayerWanted
     private static bool OnCooldown(int suspect, WantedCrime crime, int gapMs) =>
         LastReported.TryGetValue(Key(suspect, crime), out var at) && API.GetGameTimer() - at < gapMs;
 
-    private static void Report(int suspect, WantedCrime crime, int gapMs)
+    private static void Report(int suspect, WantedCrime crime, int gapMs, bool masked)
     {
         if (OnCooldown(suspect, crime, gapMs))
         {
@@ -256,7 +321,7 @@ public static class PlayerWanted
 
         LastReported[Key(suspect, crime)] = API.GetGameTimer();
 
-        BaseScript.TriggerServerEvent(WantedEvents.ReportWitness, suspect, (int)crime);
+        BaseScript.TriggerServerEvent(WantedEvents.ReportWitness, suspect, (int)crime, masked);
     }
 
     private static long Key(int suspect, WantedCrime crime) => ((long)suspect * 8) + (int)crime;
