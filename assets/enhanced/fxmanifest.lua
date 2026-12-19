@@ -28,8 +28,12 @@ client_script 'client/vMenu.Enhanced.Core.dll'
 -- Linux TLS bridge: net_bridge.js carries HTTPS and WebSocket traffic on Linux and needs Node 22.
 node_version '22'
 
+-- The wanted system's ND_Core and oxmysql bridge is Lua.
+lua54 'yes'
+
 -- Server assembly.
 server_scripts {
     'server/net_bridge.js',
+    'server/wanted_bridge.lua',
     'server/vMenu.Enhanced.Core.Server.dll',
 }

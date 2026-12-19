@@ -87,6 +87,30 @@ public static class Wanted
         ServerOnly = true,
     };
 
+    public static readonly FloatSetting MaskHeatMultiplier = new("vMenu.Enhanced.Wanted.MaskHeatMultiplier")
+    {
+        Description = "Heat from a witnessed crime is multiplied by this when the suspect wears a mask (0 to 1).",
+        Default = 0.75f,
+        ServerOnly = true,
+    };
+
+    public static readonly FloatSetting MaskSightMultiplier = new("vMenu.Enhanced.Wanted.MaskSightMultiplier")
+    {
+        Description =
+            "An on-duty officer has to be this much closer (times SightRange) to lock onto a masked suspect, "
+            + "because they cannot make out who it is from further away.",
+        Default = 0.6f,
+    };
+
+    public static readonly FloatSetting OutfitClearance = new("vMenu.Enhanced.Wanted.OutfitClearance")
+    {
+        Description =
+            "A wanted player who changes clothes with no other player within this many metres (and no on-duty officer "
+            + "within SightRange), at least 10 seconds after they were last seen, drops one star. Once per crime spree.",
+        Default = 40f,
+        ServerOnly = true,
+    };
+
     public static readonly IntSetting DispatchBlipSeconds = new("vMenu.Enhanced.Wanted.DispatchBlipSeconds")
     {
         Description = "How long the blip from a dispatch alert stays on an officer's map, in seconds.",
