@@ -1,0 +1,83 @@
+namespace vMenu.Enhanced.Data.Crime;
+
+public static class WantedEvents
+{
+    // Client to server: (suspectServerId, WantedCrime, suspectMasked). Sent by a witness, never by the suspect, so a
+    // suspect cannot hide their own crime by not reporting it. The server checks distance and routing bucket.
+    public const string ReportWitness = "vMenu.Enhanced:Wanted:Witness";
+
+    // Client to server, from on-duty police only: comma separated server ids of the wanted players this
+    // officer has a clear line of sight to right now.
+    public const string ReportSighting = "vMenu.Enhanced:Wanted:Sighting";
+
+    // Client to server, from a wanted player: their outfit just changed.
+    public const string ReportOutfit = "vMenu.Enhanced:Wanted:Outfit";
+
+    // Server only, from wanted_bridge.lua: (serverId, charid, hasSavedRow, heat, lastX, lastY, lastZ).
+    public const string CharacterLoaded = "vMenu.Enhanced:Wanted:CharacterLoaded";
+
+    // Server only, from wanted_bridge.lua: (serverId, charid).
+    public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
+
+    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ). Written to MariaDB.
+    public const string Save = "vMenu.Enhanced:Wanted:Save";
+
+    // Server to on-duty police: (suspectServerId, name, crime, x, y, z, stars).
+    public const string Dispatch = "vMenu.Enhanced:Wanted:Dispatch";
+
+    // Server to on-duty police: rows from WantedSuspect.Format, the whole list each time.
+    public const string Suspects = "vMenu.Enhanced:Wanted:Suspects";
+}
+
+public enum WantedCrime
+{
+    Shots = 1,
+    Carjack = 2,
+    Assault = 3,
+    AssaultPolice = 4,
+}
+
+// One row of the suspect list. The name goes last so it can hold the separator.
+public static class WantedSuspect
+{
+    private const char Separator = '|';
+
+    public static string Format(int serverId, int stars, float x, float y, float z, bool locked, string name) =>
+        string.Join(
+            Separator,
+            serverId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            stars.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            x.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+            y.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+            z.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
+            locked ? "1" : "0",
+            name);
+
+    public static bool TryParse(string row, out int serverId, out int stars, out float x, out float y, out float z, out bool locked, out string name)
+    {
+        serverId = stars = 0;
+        x = y = z = 0f;
+        locked = false;
+        name = string.Empty;
+
+        var parts = row.Split(Separator, 7);
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var integer = System.Globalization.NumberStyles.Integer;
+        var real = System.Globalization.NumberStyles.Float;
+
+        if (parts.Length != 7
+            || !int.TryParse(parts[0], integer, culture, out serverId)
+            || !int.TryParse(parts[1], integer, culture, out stars)
+            || !float.TryParse(parts[2], real, culture, out x)
+            || !float.TryParse(parts[3], real, culture, out y)
+            || !float.TryParse(parts[4], real, culture, out z))
+        {
+            return false;
+        }
+
+        locked = parts[5] == "1";
+        name = parts[6];
+
+        return true;
+    }
+}

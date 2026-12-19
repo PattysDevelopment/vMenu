@@ -167,6 +167,7 @@ public sealed class Main : BaseScript
 
         PvpMode.Initialize();
         NoClipSmoke.Initialize();
+        PlayerWanted.Initialize();
 
         PlayerGodMode.Initialize();
         PlayerSuperJump.Initialize();

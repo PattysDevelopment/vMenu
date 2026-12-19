@@ -110,6 +110,7 @@ public class CoreServer : IScript
         BullyActions.Register();
         CutsceneActions.Register();
         StaffAlertActions.Register();
+        WantedSystem.Register();
         PrivateMessageCopies.Register();
         AdminActions.Register();
         AnnouncementSchedule.Register();

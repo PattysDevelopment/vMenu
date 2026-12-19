@@ -133,6 +133,7 @@ public class CoreServer : BaseScript
         BullyActions.Register();
         CutsceneActions.Register();
         StaffAlertActions.Register();
+        WantedSystem.Register();
         PrivateMessageCopies.Register();
         AdminActions.Register();
         AnnouncementSchedule.Register();
