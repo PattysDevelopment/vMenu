@@ -40,6 +40,8 @@ public static class PermissionsSync
         API.OnEvent(PermissionEvents.DutySet, new Action<int, bool, string?>(OnDutySet), false);
 
         ServerCommands.Register(RefreshCommand, OnRefreshCommand);
+
+        ServerCommands.Register(PermissionsCheck.Command, PermissionsCheck.Run);
     }
 
     public static int RefreshAll()

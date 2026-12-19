@@ -53,6 +53,8 @@ public static class PermissionsSync
         });
 
         Commands.Register(RefreshCommand, true, OnRefreshCommand);
+
+        Commands.Register(PermissionsCheck.Command, true, PermissionsCheck.Run);
     }
 
     public static int RefreshAll()
