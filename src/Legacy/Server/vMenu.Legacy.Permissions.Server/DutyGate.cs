@@ -34,6 +34,16 @@ public static class DutyGate
 
     public static bool IsOnDuty(int serverId) => OnDuty.ContainsKey(serverId);
 
+    // Raised with the server id whenever a player clocks on, off, or changes the roles they are on as.
+    public static event Action<int>? Changed;
+
+    // True when the player is on duty as this role. Somebody clocked on with no roles counts as every role.
+    // Unlike ActiveGroups this does not need the role to be listed in Duty.Roles or the player to hold its ace:
+    // the duty script already decided who may clock on.
+    public static bool IsOnDutyAs(int serverId, string role) =>
+        OnDuty.TryGetValue(serverId, out var clockedOnAs)
+        && (clockedOnAs is null || clockedOnAs.Contains(role.Trim()));
+
     // roles is a comma separated list of the roles the player clocked on as, for example "police" or
     // "staff,mod". Left empty it means every role. Going on duty replaces the previous roles; going off
     // duty clears them all. Returns true when the player's state actually changed.
@@ -41,7 +51,7 @@ public static class DutyGate
     {
         if (!onDuty)
         {
-            return OnDuty.Remove(serverId);
+            return Raise(serverId, OnDuty.Remove(serverId));
         }
 
         var wanted = ParseRoles(roles);
@@ -55,10 +65,20 @@ public static class DutyGate
 
         OnDuty[serverId] = set;
 
-        return true;
+        return Raise(serverId, true);
     }
 
-    public static void Forget(int serverId) => OnDuty.Remove(serverId);
+    public static void Forget(int serverId) => Raise(serverId, OnDuty.Remove(serverId));
+
+    private static bool Raise(int serverId, bool changed)
+    {
+        if (changed)
+        {
+            Changed?.Invoke(serverId);
+        }
+
+        return changed;
+    }
 
     // The duty groups whose permissions the player borrows right now. Empty for anyone off duty.
     public static string[] ActiveGroups(string source)
