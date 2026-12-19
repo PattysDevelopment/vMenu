@@ -18,7 +18,8 @@ public static class DutyGate
 
     public const string GroupPrefix = "group.duty_";
 
-    private static readonly HashSet<int> OnDuty = [];
+    // The roles each on-duty player clocked on as. A null set means every role (no role was given).
+    private static readonly Dictionary<int, HashSet<string>?> OnDuty = [];
 
     private static Func<string> _roles = static () => string.Empty;
 
@@ -31,11 +32,31 @@ public static class DutyGate
 
     public static bool Enabled => Roles.Length > 0;
 
-    public static bool IsOnDuty(int serverId) => OnDuty.Contains(serverId);
+    public static bool IsOnDuty(int serverId) => OnDuty.ContainsKey(serverId);
 
-    // Returns true when the player's state actually changed.
-    public static bool SetOnDuty(int serverId, bool onDuty) =>
-        onDuty ? OnDuty.Add(serverId) : OnDuty.Remove(serverId);
+    // roles is a comma separated list of the roles the player clocked on as, for example "police" or
+    // "staff,mod". Left empty it means every role. Going on duty replaces the previous roles; going off
+    // duty clears them all. Returns true when the player's state actually changed.
+    public static bool SetOnDuty(int serverId, bool onDuty, string? roles = null)
+    {
+        if (!onDuty)
+        {
+            return OnDuty.Remove(serverId);
+        }
+
+        var wanted = ParseRoles(roles);
+        HashSet<string>? set = wanted.Length == 0 ? null : new HashSet<string>(wanted, StringComparer.Ordinal);
+
+        if (OnDuty.TryGetValue(serverId, out var current)
+            && (current is null ? set is null : set is not null && current.SetEquals(set)))
+        {
+            return false;
+        }
+
+        OnDuty[serverId] = set;
+
+        return true;
+    }
 
     public static void Forget(int serverId) => OnDuty.Remove(serverId);
 
@@ -46,7 +67,7 @@ public static class DutyGate
 
         if (roles.Length == 0
             || !int.TryParse(source, NumberStyles.Integer, CultureInfo.InvariantCulture, out var serverId)
-            || !OnDuty.Contains(serverId))
+            || !OnDuty.TryGetValue(serverId, out var clockedOnAs))
         {
             return [];
         }
@@ -55,7 +76,7 @@ public static class DutyGate
 
         foreach (var role in roles)
         {
-            if (API.IsPlayerAceAllowed(source, RolePermissionPrefix + role))
+            if ((clockedOnAs is null || clockedOnAs.Contains(role)) && API.IsPlayerAceAllowed(source, RolePermissionPrefix + role))
             {
                 groups.Add(GroupPrefix + role);
             }
@@ -86,17 +107,20 @@ public static class DutyGate
             if (!string.Equals(raw, _parsedFrom, StringComparison.Ordinal))
             {
                 _parsedFrom = raw;
-                _parsed = raw
-                    .Split(',')
-                    .Select(static role => role.Trim())
-                    .Where(IsValidRole)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToArray();
+                _parsed = ParseRoles(raw);
             }
 
             return _parsed;
         }
     }
+
+    private static string[] ParseRoles(string? raw) =>
+        (raw ?? string.Empty)
+            .Split(',')
+            .Select(static role => role.Trim())
+            .Where(IsValidRole)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
 
     private static bool IsValidRole(string role) =>
         role.Length is > 0 and <= 32 && role.All(static c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-');

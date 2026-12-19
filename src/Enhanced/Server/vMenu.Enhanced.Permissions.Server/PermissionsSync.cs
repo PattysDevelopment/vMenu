@@ -37,7 +37,7 @@ public static class PermissionsSync
         API.OnNetEvent(PermissionEvents.Recheck, new Action<Player>(OnRecheckRequested), false);
 
         // A local event, so only another server resource can raise it: duty state never comes from a client.
-        API.OnEvent(PermissionEvents.DutySet, new Action<int, bool>(OnDutySet), false);
+        API.OnEvent(PermissionEvents.DutySet, new Action<int, bool, string?>(OnDutySet), false);
 
         ServerCommands.Register(RefreshCommand, OnRefreshCommand);
     }
@@ -139,9 +139,9 @@ public static class PermissionsSync
         ServerPermissions.ResendIfChanged(serverId);
     }
 
-    private static void OnDutySet(int serverId, bool onDuty)
+    private static void OnDutySet(int serverId, bool onDuty, string? roles = null)
     {
-        if (serverId <= 0 || !DutyGate.SetOnDuty(serverId, onDuty))
+        if (serverId <= 0 || !DutyGate.SetOnDuty(serverId, onDuty, roles))
         {
             return;
         }

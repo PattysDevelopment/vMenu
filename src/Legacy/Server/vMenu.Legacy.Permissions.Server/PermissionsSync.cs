@@ -43,12 +43,12 @@ public static class PermissionsSync
 
         Script.EventHandlers[PermissionEvents.Recheck] += new Action<Player>(OnRecheckRequested);
 
-        Script.EventHandlers[PermissionEvents.DutySet] += new Action<string, object, object>(([FromSource] string source, object serverId, object onDuty) =>
+        Script.EventHandlers[PermissionEvents.DutySet] += new Action<string, object, object, object>(([FromSource] string source, object serverId, object onDuty, object roles) =>
         {
             // Duty state must only ever come from another server resource, never from a client.
             if (!Script.IsFromPlayer(source))
             {
-                OnDutySet(Convert.ToInt32(serverId, CultureInfo.InvariantCulture), onDuty is true);
+                OnDutySet(Convert.ToInt32(serverId, CultureInfo.InvariantCulture), onDuty is true, roles as string);
             }
         });
 
@@ -152,9 +152,9 @@ public static class PermissionsSync
         ServerPermissions.ResendIfChanged(serverId);
     }
 
-    private static void OnDutySet(int serverId, bool onDuty)
+    private static void OnDutySet(int serverId, bool onDuty, string? roles = null)
     {
-        if (serverId <= 0 || !DutyGate.SetOnDuty(serverId, onDuty))
+        if (serverId <= 0 || !DutyGate.SetOnDuty(serverId, onDuty, roles))
         {
             return;
         }
