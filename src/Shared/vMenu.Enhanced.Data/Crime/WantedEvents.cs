@@ -13,13 +13,14 @@ public static class WantedEvents
     // Client to server, from a wanted player: their outfit just changed.
     public const string ReportOutfit = "vMenu.Enhanced:Wanted:Outfit";
 
-    // Server only, from wanted_bridge.lua: (serverId, charid, hasSavedRow, heat, lastX, lastY, lastZ).
+    // Server only, from wanted_bridge.lua: (serverId, charid, hasSavedRow, heat, lastX, lastY, lastZ, reason).
     public const string CharacterLoaded = "vMenu.Enhanced:Wanted:CharacterLoaded";
 
     // Server only, from wanted_bridge.lua: (serverId, charid).
     public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
 
-    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ). Written to MariaDB.
+    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ, reason, online). Written to
+    // MariaDB's character_heat table, which the department web panel reads for its dispatch map.
     public const string Save = "vMenu.Enhanced:Wanted:Save";
 
     // Server to on-duty police: (suspectServerId, name, crime, x, y, z, stars).

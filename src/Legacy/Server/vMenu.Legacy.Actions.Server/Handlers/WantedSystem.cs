@@ -81,6 +81,9 @@ public static class WantedSystem
 
     private const int SaveEveryTicks = 60;
 
+    // Online wanted characters are written this often so the department panel's map can follow them.
+    private const int LiveSaveEveryTicks = 5;
+
     // Heat records: keyed by charid when the player has an ND_Core character, otherwise by minus the server id.
     private static readonly Dictionary<long, Heat> Heats = [];
 
@@ -122,12 +125,12 @@ public static class WantedSystem
         Script.EventHandlers[DroppedEvent] += new Action<string, string?>(OnPlayerDropped);
 
         // Local events, so only a server resource (wanted_bridge.lua) can raise them.
-        Script.EventHandlers[WantedEvents.CharacterLoaded] += new Action<string, object, object, object, object, object, object, object>(
-            ([FromSource] string from, object serverId, object charId, object saved, object heat, object x, object y, object z) =>
+        Script.EventHandlers[WantedEvents.CharacterLoaded] += new Action<string, object, object, object, object, object, object, object, object>(
+            ([FromSource] string from, object serverId, object charId, object saved, object heat, object x, object y, object z, object reason) =>
             {
                 if (!Script.IsFromPlayer(from))
                 {
-                    OnCharacterLoaded(ToInt(serverId), ToInt(charId), saved is true, ToFloat(heat), ToFloat(x), ToFloat(y), ToFloat(z));
+                    OnCharacterLoaded(ToInt(serverId), ToInt(charId), saved is true, ToFloat(heat), ToFloat(x), ToFloat(y), ToFloat(z), reason as string);
                 }
             });
         Script.EventHandlers[WantedEvents.CharacterUnloaded] += new Action<string, object, object>(
@@ -377,6 +380,7 @@ public static class WantedSystem
         record.Score = Math.Min(MaxHeat, record.Score + amount);
         record.LastKnown = coords;
         record.LastCrimeAt = now;
+        record.Reason = Describe(kind);
         record.OutfitBoostUsed = false;
         record.Dirty = true;
 
@@ -414,7 +418,7 @@ public static class WantedSystem
 
     // ND_Core finished loading a character (through wanted_bridge.lua, which already read the saved row).
     // Heat still held in memory for that character is newer than the database, so it wins.
-    private static void OnCharacterLoaded(int serverId, int charId, bool saved, float heat, float x, float y, float z)
+    private static void OnCharacterLoaded(int serverId, int charId, bool saved, float heat, float x, float y, float z, string? reason = null)
     {
         if (serverId <= 0 || charId <= 0 || !API.DoesPlayerExist(Targets.Id(serverId)))
         {
@@ -435,6 +439,7 @@ public static class WantedSystem
             {
                 record.Score = Math.Clamp(heat, 0f, MaxHeat);
                 record.LastKnown = new Vector3(x, y, z);
+                record.Reason = reason ?? string.Empty;
             }
         }
 
@@ -458,7 +463,7 @@ public static class WantedSystem
     {
         if (charId > 0 && Heats.TryGetValue(charId, out var record))
         {
-            Save(record);
+            Save(record, online: false);
         }
 
         if (serverId > 0 && KeyOf.TryGetValue(serverId, out var key) && key == charId)
@@ -484,7 +489,7 @@ public static class WantedSystem
 
         if (save)
         {
-            Save(record);
+            Save(record, online: false);
         }
 
         record.ServerId = 0;
@@ -500,7 +505,9 @@ public static class WantedSystem
         }
     }
 
-    private static void Save(Heat record)
+    // online: null means "is a player on this record right now". Detach and unload pass false, because they
+    // save just before the player lets go of the record.
+    private static void Save(Heat record, bool? online = null)
     {
         if (record.CharId <= 0)
         {
@@ -521,7 +528,9 @@ public static class WantedSystem
             record.Stars,
             record.LastKnown.X,
             record.LastKnown.Y,
-            record.LastKnown.Z);
+            record.LastKnown.Z,
+            record.Stars > 0 ? record.Reason : string.Empty,
+            online ?? record.ServerId > 0);
     }
 
     private static void Tick()
@@ -630,11 +639,14 @@ public static class WantedSystem
             BroadcastSuspects(now);
         }
 
-        if (_ticks % SaveEveryTicks == 0)
+        var fullSave = _ticks % SaveEveryTicks == 0;
+        var liveSave = _ticks % LiveSaveEveryTicks == 0;
+
+        if (fullSave || liveSave)
         {
             foreach (var record in Heats.Values)
             {
-                if (record.Dirty)
+                if ((fullSave && record.Dirty) || (liveSave && record.ServerId > 0 && record.Stars > 0))
                 {
                     Save(record);
                 }
@@ -743,7 +755,7 @@ public static class WantedSystem
             return;
         }
 
-        SetStars(target, 0);
+        SetStars(target, 0, string.Empty);
 
         Log.Info($"[Wanted] {Who(source)} cleared the wanted level of {Name(target)} ({target}).");
         Reply(source, $"Cleared the wanted level of {Name(target)}.");
@@ -837,15 +849,17 @@ public static class WantedSystem
 
         stars = Math.Clamp(stars, 0, 5);
 
-        SetStars(target, stars);
+        SetStars(target, stars, stars > 0 ? (source == 0 ? "set by the console" : $"set by staff ({Name(source)})") : string.Empty);
 
         Log.Info($"[Wanted] {Who(source)} set {Name(target)} ({target}) to {stars} star(s).");
         Reply(source, $"{Name(target)} now has {stars} star(s).");
     }
 
-    private static void SetStars(int serverId, int stars)
+    private static void SetStars(int serverId, int stars, string reason)
     {
         var record = Get(serverId);
+
+        record.Reason = reason;
 
         record.Score = StarThresholds[stars];
         record.LastCrimeAt = Now();
@@ -900,7 +914,14 @@ public static class WantedSystem
             return;
         }
 
+        var changed = stars != record.Stars;
+
         record.Stars = stars;
+
+        if (changed && record.CharId > 0)
+        {
+            Save(record);
+        }
 
         if (record.ServerId <= 0)
         {
@@ -1136,6 +1157,9 @@ public static class WantedSystem
         public bool OutfitBoostUsed { get; set; }
 
         public Vector3 LastKnown { get; set; }
+
+        // What put the current stars on, for the department panel. Empty once the stars are gone.
+        public string Reason { get; set; } = string.Empty;
 
         public int LastCrimeAt { get; set; }
 
