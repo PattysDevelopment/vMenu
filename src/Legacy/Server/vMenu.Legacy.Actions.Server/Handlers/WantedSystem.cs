@@ -144,6 +144,11 @@ public static class WantedSystem
         API.RegisterCommand(CheckCommand, new Action<int, List<object>, string>((source, _, raw) => OnCheckCommand(source, raw)), false);
         API.RegisterCommand(ListCommand, new Action<int, List<object>, string>((source, _, raw) => OnListCommand(source, raw)), false);
 
+        // For other resources: exports.vMenu:getWantedStars(serverId) is the authoritative star count. ND_Characters
+        // uses it to refuse a character switch while the current character is wanted. Runs inside the caller's
+        // invoke, so it only reads the records (no natives).
+        Script.Exports.Add("getWantedStars", new Func<object?, int>(ExportStars));
+
         DutyGate.Changed += OnDutyChanged;
 
         ServerConfig.AddEventListenerFor([WantedSettings.Enabled, WantedSettings.PoliceRole], OnSettingsChanged);
@@ -156,6 +161,19 @@ public static class WantedSystem
     public static bool IsPolice(int serverId) => DutyGate.IsOnDutyAs(serverId, PoliceRole);
 
     public static int StarsOf(int serverId) => Active(serverId)?.Stars ?? 0;
+
+    // Export: stars of a player (0 when the system is off or the id is not a number).
+    private static int ExportStars(object? serverId)
+    {
+        try
+        {
+            return Enabled && serverId is not null ? StarsOf(Convert.ToInt32(serverId, CultureInfo.InvariantCulture)) : 0;
+        }
+        catch (Exception exception) when (exception is FormatException or InvalidCastException or OverflowException)
+        {
+            return 0;
+        }
+    }
 
     // Witness reports. The witness says who did what. The server checks the witness and the suspect are both
     // real, in the same routing bucket, and close enough for the witness to have seen it.
