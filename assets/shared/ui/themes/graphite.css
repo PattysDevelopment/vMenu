@@ -1,0 +1,306 @@
+@font-face {
+    /* Only the arrow glyphs, so the list and scroll arrows keep the game's shape whatever the theme font is. */
+    font-family: "GTA Chalet Arrows";
+    src: url("../menuapi/fonts/chalet-london.woff") format("woff");
+    font-display: block;
+    unicode-range: U+2190-2193;
+}
+
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-weight: 100 900;
+    src: url("../fonts/inter-latin.woff2") format("woff2");
+    font-display: block;
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+    font-family: "Inter";
+    font-style: normal;
+    font-weight: 100 900;
+    src: url("../fonts/inter-latin-ext.woff2") format("woff2");
+    font-display: block;
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* vMenu's own screens: notifications, alerts, prompts, the speedometer and everything above the minimap. */
+:root {
+    --vmenu-text: rgb(242 242 242);
+    --vmenu-text-muted: rgb(242 242 242 / 55%);
+
+    --vmenu-accent: rgb(124 196 255);
+    --vmenu-accent-hover: rgb(150 208 255);
+    --vmenu-accent-text: rgb(8 12 20);
+    --vmenu-accent-text-muted: rgb(8 12 20 / 70%);
+    --vmenu-accent-soft: rgb(124 196 255 / 16%);
+    --vmenu-accent-edge: rgb(124 196 255 / 35%);
+
+    --vmenu-info: rgb(124 196 255);
+    --vmenu-info-soft: rgb(124 196 255 / 16%);
+    --vmenu-info-edge: rgb(124 196 255 / 35%);
+    --vmenu-success: rgb(126 217 137);
+    --vmenu-success-soft: rgb(126 217 137 / 16%);
+    --vmenu-success-edge: rgb(126 217 137 / 35%);
+    --vmenu-warning: rgb(237 180 75);
+    --vmenu-warning-soft: rgb(237 180 75 / 16%);
+    --vmenu-warning-edge: rgb(237 180 75 / 35%);
+    --vmenu-error: rgb(230 118 118);
+    --vmenu-error-soft: rgb(230 118 118 / 16%);
+    --vmenu-error-edge: rgb(230 118 118 / 35%);
+
+    --vmenu-panel-bg: rgb(12 14 19 / 94%);
+    --vmenu-panel-edge: rgb(242 242 242 / 10%);
+    --vmenu-panel-radius: 14px;
+    --vmenu-dialog-radius: 14px;
+    --vmenu-row-alt: rgb(242 242 242 / 5%);
+    --vmenu-divider: rgb(242 242 242 / 8%);
+
+    --vmenu-hud-bg: rgb(12 14 19 / 52%);
+    --vmenu-hud-edge: rgb(124 196 255 / 22%);
+    --vmenu-hud-radius: 14px;
+    --vmenu-hud-muted: rgb(242 242 242 / 60%);
+    --vmenu-hud-accent: rgb(124 196 255);
+
+    --vmenu-good: rgb(126 217 137);
+    --vmenu-bad: rgb(230 118 118);
+
+    --vmenu-forecast-bg: rgb(12 14 19 / 94%);
+    --vmenu-forecast-edge: rgb(124 196 255 / 22%);
+    --vmenu-forecast-radius: 14px;
+    --vmenu-forecast-muted: rgb(242 242 242 / 72%);
+    --vmenu-moon-lit: rgb(242 242 242 / 85%);
+    --vmenu-moon-dark: rgb(12 14 19);
+
+    --vmenu-speedometer-rail-end: rgb(242 242 242);
+
+/*
+    Graphite: a compact side menu. Dark glass panel, the server's logo next to the title instead of a
+    full-width banner, a light blue bar on the selected row, and switches instead of tick boxes.
+    The logo is whatever vMenu.Enhanced.MenuAppearance.Logo points at, shown through MenuAPI's own
+    banner image, so nothing here needs to know where it came from.
+*/
+#menuapi {
+    --graphite-accent: 124 196 255;
+    --graphite-panel: rgb(10 13 18 / 90%);
+    --graphite-edge: rgb(255 255 255 / 7%);
+    --graphite-muted: rgb(242 242 242 / 55%);
+
+    --menuapi-font: "GTA Chalet Arrows", "Inter", "Segoe UI", Tahoma, sans-serif;
+    --menuapi-text-size: 20;
+
+    --menuapi-radius: 16px;
+    --menuapi-shadow: none;
+
+    --menuapi-subtitle-bg: var(--graphite-panel);
+    --menuapi-subtitle-text: var(--graphite-muted);
+    --menuapi-freemode: rgb(var(--graphite-accent));
+
+    --menuapi-rows-bg: var(--graphite-panel);
+    --menuapi-row-text: rgb(226 231 238);
+    --menuapi-row-selected-bg: rgb(var(--graphite-accent) / 16%);
+    --menuapi-row-selected-text: rgb(255 255 255);
+    --menuapi-row-disabled-text: rgb(242 242 242 / 35%);
+    --menuapi-row-selected-disabled-text: rgb(242 242 242 / 50%);
+
+    --menuapi-header-text: rgb(245 247 250);
+    --menuapi-slider-divider: rgb(var(--graphite-accent));
+
+    --menuapi-overflow-bg: var(--graphite-panel);
+    --menuapi-desc-bg: var(--graphite-panel);
+    --menuapi-desc-rule: transparent;
+
+    --menuapi-stats-bg: var(--graphite-panel);
+    --menuapi-stat-track: rgb(255 255 255 / 12%);
+    --menuapi-stat-value: rgb(var(--graphite-accent));
+    --menuapi-stat-upgrade: rgb(126 217 137);
+    --menuapi-stat-upgrade-reduced: rgb(230 118 118);
+
+    --menuapi-panel-bg: var(--graphite-panel);
+    --menuapi-panel-accent: 124, 196, 255;
+    --menuapi-panel-text: rgb(242 242 242);
+    --menuapi-panel-swatch-selected: rgb(242 242 242);
+    --menuapi-panel-opacity-bar: rgb(255 255 255 / 40%);
+}
+
+/* Header: logo tile on the left, title beside it. */
+#menuapi .menuapi-header {
+    width: 498px;
+    height: 84px;
+    background: var(--graphite-panel);
+    border: 1px solid var(--graphite-edge);
+    border-bottom: 0;
+    border-radius: var(--menuapi-radius) var(--menuapi-radius) 0 0;
+    overflow: hidden;
+}
+
+#menuapi .menuapi-header__bg {
+    inset: auto;
+    top: 18px;
+    left: 18px;
+    width: 48px;
+    height: 48px;
+    object-fit: contain;
+    border-radius: 12px;
+}
+
+#menuapi .menuapi-header__glare {
+    display: none;
+}
+
+#menuapi .menuapi-header__title[data-font] {
+    padding: 0 20px 0 82px;
+    font-family: "Inter", "Segoe UI", Tahoma, sans-serif;
+    font-weight: 650;
+    font-size: 32px;
+    letter-spacing: -0.02em;
+    text-transform: none;
+    transform: none;
+}
+
+#menuapi .menuapi-header__bg[hidden] ~ .menuapi-header__title[data-font] {
+    padding-left: 20px;
+}
+
+/* Subtitle: a small caps label with the position counter in the accent colour. */
+#menuapi .menuapi-subtitle {
+    height: 34px;
+    padding: 0 20px;
+    border-left: 1px solid var(--graphite-edge);
+    border-right: 1px solid var(--graphite-edge);
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+}
+
+#menuapi .menuapi-subtitle__counter {
+    color: rgb(var(--graphite-accent));
+    font-variant-numeric: tabular-nums;
+}
+
+/* Rows: a little inset so the highlight reads as a rounded pill. */
+#menuapi .menuapi-rows {
+    padding: 4px 8px 8px;
+    border: 1px solid var(--graphite-edge);
+    border-top: 1px solid rgb(255 255 255 / 5%);
+    border-radius: 0 0 var(--menuapi-radius) var(--menuapi-radius);
+}
+
+#menuapi .menuapi-row {
+    border-radius: 10px;
+    font-weight: 500;
+}
+
+#menuapi .menuapi-row:last-child {
+    border-radius: 10px;
+}
+
+#menuapi .menuapi-row--selected {
+    box-shadow: inset 3px 0 0 rgb(var(--graphite-accent));
+}
+
+#menuapi .menuapi-row--separator {
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--graphite-muted);
+}
+
+/* The game's icons are white glyphs tinted per row; keep them light on the dark highlight. */
+#menuapi .menuapi-row--selected .menuapi-icon:not(.menuapi-icon--checkbox)::after {
+    background-color: rgb(242 242 242);
+}
+
+/* Tick boxes become switches. The sprite name says which state the box is in. */
+#menuapi .menuapi-icon--checkbox {
+    right: 12px;
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    background-image: none;
+    background-color: rgb(255 255 255 / 14%);
+    isolation: auto;
+}
+
+#menuapi .menuapi-icon--checkbox::after {
+    inset: auto;
+    top: 3px;
+    left: 3px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background-color: rgb(242 242 242 / 75%);
+    mix-blend-mode: normal;
+    -webkit-mask-image: none;
+    mask-image: none;
+}
+
+#menuapi .menuapi-icon--checkbox[data-sprite*="shop_box_tick"] {
+    background-color: rgb(var(--graphite-accent));
+}
+
+#menuapi .menuapi-icon--checkbox[data-sprite*="shop_box_tick"]::after {
+    left: 19px;
+    background-color: rgb(8 12 20);
+}
+
+#menuapi .menuapi-icon--checkbox[data-sprite*="shop_box_cross"] {
+    opacity: 0.45;
+}
+
+#menuapi .menuapi-slider__bar {
+    border-radius: 5px;
+}
+
+/* Everything below the list: rounded cards with the same glass and edge. */
+#menuapi .menuapi-overflow,
+#menuapi .menuapi-desc,
+#menuapi .menuapi-stats {
+    border: 1px solid var(--graphite-edge);
+    border-radius: 14px;
+}
+
+#menuapi .menuapi-desc {
+    padding: 12px 18px 10px;
+    font-size: 18px;
+    line-height: 1.45;
+    color: rgb(242 242 242 / 78%);
+    overflow: hidden;
+}
+
+#menuapi .menuapi-desc::before {
+    display: none;
+}
+
+#menuapi-buttons {
+    --menuapi-buttons-font: "Inter", "Segoe UI", Tahoma, sans-serif;
+    --menuapi-buttons-font-size: 16px;
+    --menuapi-buttons-font-weight: 600;
+    --menuapi-buttons-text: rgb(242 242 242);
+
+    --menuapi-buttons-bg: rgb(10 13 18 / 88%);
+    --menuapi-buttons-radius: 12px;
+    --menuapi-buttons-shadow: none;
+    --menuapi-buttons-border: 1px solid rgb(255 255 255 / 7%);
+    --menuapi-buttons-separator: 1px solid rgb(255 255 255 / 10%);
+
+    --menuapi-buttons-key-font: "Inter", "Segoe UI", Tahoma, sans-serif;
+    --menuapi-buttons-key-font-weight: 600;
+    --menuapi-buttons-key-radius: 7px;
+    --menuapi-buttons-key-bg: rgb(255 255 255 / 10%);
+    --menuapi-buttons-key-text: rgb(242 242 242);
+    --menuapi-buttons-key-border: 1px solid rgb(255 255 255 / 14%);
+
+    --menuapi-buttons-pad: rgb(255 255 255 / 14%);
+    --menuapi-buttons-pad-text: rgb(242 242 242);
+    --menuapi-buttons-a: rgb(126 217 137);
+    --menuapi-buttons-b: rgb(230 118 118);
+    --menuapi-buttons-x: rgb(124 196 255);
+    --menuapi-buttons-y: rgb(237 180 75);
+    --menuapi-buttons-mouse-highlight: rgb(124 196 255 / 95%);
+    --menuapi-buttons-spinner: rgb(242 242 242);
+    --menuapi-buttons-spinner-alt: rgb(124 196 255 / 95%);
+    --menuapi-buttons-unbound: rgb(230 118 118);
+    --menuapi-buttons-plus: rgb(124 196 255);
+}

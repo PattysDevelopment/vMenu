@@ -38,6 +38,7 @@ public static class ConfigCatalog
             MenuAppearance.Skin,
             MenuAppearance.TitleAlignment,
             MenuAppearance.HeaderGlare,
+            MenuAppearance.Logo,
         ]),
         new("Gameplay", [Gameplay.PvpMode, Gameplay.NoClipSmoke]),
         new("Admin",

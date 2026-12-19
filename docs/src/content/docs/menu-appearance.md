@@ -1,17 +1,18 @@
 ---
 title: "Menu Appearance"
-description: "Pick one of vMenu's seven menu skins, add skins of your own, and change the banner title's font and position."
+description: "Pick one of vMenu's eight menu skins, add skins of your own, and change the banner title's font and position."
 ---
 
 Every menu comes with vMenu's own look: soft dark glass you can see the game through, gently rounded corners, and the pale blue highlight the speedometer and street name display already use. If that does not suit your server, you can hand every menu a different **skin** with one line in your `server.cfg`.
 
 A skin changes the colours, the corners, the shadow, the text font and the picture across the top of every menu. It does not move anything around or change what is in the menus.
 
-## The seven skins
+## The eight skins
 
 | Value | What it looks like |
 | --- | --- |
-| `default` | vMenu's own style, matching its on screen displays. Soft dark glass, gently rounded, pale blue highlight. This is what you get if you do nothing. |
+| `graphite` | A compact side menu. Dark glass, rounded rows with a light blue bar on the selected one, switches instead of tick boxes, and your server's logo beside the title instead of a full-width banner. This is what you get if you do nothing. |
+| `default` | vMenu's original style, matching its on screen displays. Soft dark glass, gently rounded, pale blue highlight. |
 | `gold` | The same as `default`, with a warm gold highlight and banner instead of blue. |
 | `green` | The same as `default`, with a soft green highlight and banner instead of blue. |
 | `red` | The same as `default`, with a soft red highlight and banner instead of blue. |
@@ -40,9 +41,9 @@ The row of button prompts in the bottom right of the screen, the one that tells 
 Everything else vMenu puts on screen changes with it as well, from notifications and text prompts to the speedometer and the box above the minimap.
 :::
 
-## More skins than these seven
+## More skins than these eight
 
-vMenu's seven skins are not the end of it. Any resource on your server can hand vMenu a theme of its own, a CSS file that stays in that resource, and vMenu then treats it exactly like the seven above. The `Skin` setting accepts its name, and it is offered to your players the same way.
+vMenu's eight skins are not the end of it. Any resource on your server can hand vMenu a theme of its own, a CSS file that stays in that resource, and vMenu then treats it exactly like the eight above. The `Skin` setting accepts its name, and it is offered to your players the same way.
 
 The simplest way to make a custom theme is to use [Custom Themes plugin](https://github.com/TomGrobbe/vMenu.CustomThemesPlugin). 
 You drop a stylesheet in a folder, name it in a JSON file and restart the resource, with nothing to build and no code to write. 
@@ -51,6 +52,21 @@ Copying a theme into vMenu's own `ui/themes` folder does not work, so don't do t
 If you want your players to choose their own look rather than forcing the server style, the [Theme Picker plugin](https://github.com/TomGrobbe/vMenu.ThemePicker) adds a menu for it.
 
 Writing one of these yourself is a single event, described on the [plugin development page](/vmenu/enhanced/plugins/themes/#adding-themes-of-your-own).
+
+## Your server's logo
+
+The `graphite` skin shows a small logo tile next to the menu title. Out of the box it is vMenu's own light blue "v". Point `vMenu.Enhanced.MenuAppearance.Logo` at your own image to use your server's logo instead.
+
+Put the image in a resource of your own, not in vMenu's folder, because every vMenu update overwrites that folder. A square PNG of about 256 by 256 pixels looks best. Then name it as `resource/path`:
+
+```ini
+setr vMenu.Enhanced.MenuAppearance.Skin "graphite"
+setr vMenu.Enhanced.MenuAppearance.Logo "my-server-assets/images/logo.png"
+```
+
+The resource has to list the image under `files` in its `fxmanifest.lua` so players download it. A full `https://` url works too. Leave the setting empty for vMenu's own logo. Like the skin, the logo changes straight away, even while the menu is open.
+
+The other skins keep their full-width banner and ignore this setting.
 
 ## The banner title
 
