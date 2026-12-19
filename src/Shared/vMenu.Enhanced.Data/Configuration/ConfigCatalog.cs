@@ -49,6 +49,7 @@ public static class ConfigCatalog
             AdminSettings.ScheduledAnnouncements,
             AdminSettings.AnnouncementSeconds,
         ]),
+        new("Duty", [Duty.Roles]),
         new("Staff Alerts",
         [
             StaffAlertSettings.Enabled,

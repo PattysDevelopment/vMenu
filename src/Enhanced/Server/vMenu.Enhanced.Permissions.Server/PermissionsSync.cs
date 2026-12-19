@@ -20,6 +20,11 @@ public static class PermissionsSync
 
     private const string DroppedEvent = "playerDropped";
 
+    // A recheck costs a full permission walk, so one per player per second is plenty.
+    private const int RecheckCooldown = 1000;
+
+    private static readonly Dictionary<int, int> LastRecheck = [];
+
     // Call after ServerPermissions.Initialize.
     public static void RegisterEventHandlers()
     {
@@ -28,6 +33,11 @@ public static class PermissionsSync
         API.OnEvent(PermissionEvents.Refresh, new Action<int[]?>(OnRefreshRequested), false);
 
         API.OnEvent(DroppedEvent, new Action<int, string?>(OnPlayerDropped), false);
+
+        API.OnNetEvent(PermissionEvents.Recheck, new Action<Player>(OnRecheckRequested), false);
+
+        // A local event, so only another server resource can raise it: duty state never comes from a client.
+        API.OnEvent(PermissionEvents.DutySet, new Action<int, bool>(OnDutySet), false);
 
         ServerCommands.Register(RefreshCommand, OnRefreshCommand);
     }
@@ -114,6 +124,34 @@ public static class PermissionsSync
         }
     }
 
+    private static void OnRecheckRequested([FromSource] Player source)
+    {
+        var serverId = source.Handle;
+        var now = Native.GetGameTimer();
+
+        if (LastRecheck.TryGetValue(serverId, out var at) && now - at < RecheckCooldown)
+        {
+            return;
+        }
+
+        LastRecheck[serverId] = now;
+
+        ServerPermissions.ResendIfChanged(serverId);
+    }
+
+    private static void OnDutySet(int serverId, bool onDuty)
+    {
+        if (serverId <= 0 || !DutyGate.SetOnDuty(serverId, onDuty))
+        {
+            return;
+        }
+
+        if (DutyGate.Enabled && ServerPermissions.IsReady)
+        {
+            ServerPermissions.ResendIfChanged(serverId);
+        }
+    }
+
     private static void OnPermissionsRequested([FromSource] Player source) =>
         ServerPermissions.SendPermissions(source);
 
@@ -122,6 +160,8 @@ public static class PermissionsSync
         if (source > 0)
         {
             ServerPermissions.ForgetSync(source);
+            DutyGate.Forget(source);
+            LastRecheck.Remove(source);
         }
     }
 }
