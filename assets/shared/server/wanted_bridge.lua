@@ -9,6 +9,8 @@ local UNLOADED = 'vMenu.Enhanced:Wanted:CharacterUnloaded'
 local SAVE = 'vMenu.Enhanced:Wanted:Save'
 
 local tableReady = false
+local warnedNoDatabase = false
+local loggedFirstSave = false
 
 local function enabled()
     local value = GetConvar('vMenu.Enhanced.Wanted.Enabled', 'false'):lower():gsub('"', '')
@@ -63,6 +65,10 @@ local function ensureTable()
     -- (a vMenu restart) are marked online again by their next save.
     exports.oxmysql:query_async('UPDATE `character_heat` SET `is_online` = 0 WHERE `is_online` = 1')
 
+    local database = exports.oxmysql:scalar_async('SELECT DATABASE()')
+    print(('[vMenu wanted] Saving wanted heat to %s.character_heat. The department panel must read the same database.')
+        :format(tostring(database)))
+
     tableReady = true
     return true
 end
@@ -93,7 +99,9 @@ end
 
 local function characterLoaded(src, charid, name)
     src, charid = tonumber(src), tonumber(charid)
-    if not src or not charid or not enabled() then return end
+    -- Not gated on enabled(): the C# side needs to know the charid even while the system is off, or turning
+    -- it on later would leave everyone keyed by connection and nothing would reach character_heat.
+    if not src or not charid then return end
 
     if name then names[charid] = name end
 
@@ -136,7 +144,14 @@ end)
 AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online)
     if GetInvokingResource() ~= nil and GetInvokingResource() ~= GetCurrentResourceName() then return end
     charid = tonumber(charid)
-    if not charid or not ensureTable() then return end
+    if not charid then return end
+    if not ensureTable() then
+        if not warnedNoDatabase then
+            warnedNoDatabase = true
+            print('^3[vMenu wanted] oxmysql is not started, so wanted heat is not saved and the department panel sees nothing.^7')
+        end
+        return
+    end
 
     stars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0)))
     reason = type(reason) == 'string' and reason ~= '' and reason:sub(1, 255) or nil
@@ -160,12 +175,24 @@ AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online)
         coordsJson(x, y, z),
         reason,
         (online == true or online == 1) and 1 or 0,
-    })
+    }, function(affected)
+        if not loggedFirstSave and stars > 0 then
+            loggedFirstSave = true
+            print(('[vMenu wanted] Saved character %d at %d star(s) to character_heat (%s).')
+                :format(charid, stars, tostring(affected)))
+        end
+    end)
 end)
 
 -- After a vMenu restart, pick up every character that is already loaded.
 CreateThread(function()
     Wait(2000)
+    print(('[vMenu wanted] vMenu.Enhanced.Wanted.Enabled is %s, oxmysql is %s, ND_Core is %s.')
+        :format(enabled() and 'on' or 'OFF', GetResourceState('oxmysql'), GetResourceState('ND_Core')))
+    if not enabled() then
+        print('^3[vMenu wanted] The wanted system is off: GTA NPC police stay on and nothing is saved for the panel. '
+            .. 'Add  setr vMenu.Enhanced.Wanted.Enabled true  to server.cfg.^7')
+    end
     if GetResourceState('ND_Core') ~= 'started' then return end
 
     local ok, players = pcall(function() return exports.ND_Core:getPlayers() end)

@@ -159,6 +159,19 @@ public static class WantedSystem
         ServerTickRegistry.Register("Wanted.Tick", Tick, TickRate.Every(TickMs));
 
         _wasEnabled = Enabled;
+
+        ShareEnabled(_wasEnabled);
+    }
+
+    // Clients only switch off NPC police and GTA's own stars when they see the system on. A server.cfg that uses
+    // `set` instead of `setr` for vMenu.Enhanced.Wanted.Enabled would hide it from them, so publish it ourselves.
+    private static void ShareEnabled(bool enabled)
+    {
+        API.SetConvarReplicated(WantedSettings.Enabled.Name, enabled ? "true" : "false");
+
+        Log.Info(enabled
+            ? "[Wanted] The player driven wanted system is on: NPC police are off and heat is saved to character_heat."
+            : "[Wanted] The player driven wanted system is off (vMenu.Enhanced.Wanted.Enabled). GTA's own NPC police and stars apply.");
     }
 
     public static bool IsPolice(int serverId) => DutyGate.IsOnDutyAs(serverId, PoliceRole);
@@ -540,6 +553,7 @@ public static class WantedSystem
         if (enabled != _wasEnabled)
         {
             _wasEnabled = enabled;
+            ShareEnabled(enabled);
             OnSettingsChanged();
         }
 
