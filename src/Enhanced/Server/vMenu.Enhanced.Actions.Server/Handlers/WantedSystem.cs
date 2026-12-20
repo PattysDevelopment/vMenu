@@ -121,6 +121,9 @@ public static class WantedSystem
 
     private static string PoliceRole => ServerConfig.Value(WantedSettings.PoliceRole);
 
+    // Stars are only given inside the current AOP (plus a margin). Set by wanted_aop.lua; statewide until it speaks.
+    private static WantedAop _aop = WantedAop.Anywhere;
+
     public static void Register()
     {
         if (_registered)
@@ -140,6 +143,7 @@ public static class WantedSystem
 
         // Local events, so only a server resource (wanted_bridge.lua) can raise them.
         API.OnEvent(WantedEvents.CharacterLoaded, new Action<int, int, bool, float, float, float, float, string?>(OnCharacterLoaded), false);
+        API.OnEvent(WantedEvents.Aop, new Action<string?, string?, float>(OnAop), false);
         API.OnEvent(WantedEvents.CharacterUnloaded, new Action<int, int>(OnCharacterUnloaded), false);
 
         SharedAPI.Commands.RegisterCommand(ClearCommand, false, new Action<int, string>(OnClearCommand));
@@ -410,7 +414,7 @@ public static class WantedSystem
     // suspect unless one of them does.
     private static void OpenIncident(Heat record, int suspect, int victim, Vector3 coords)
     {
-        if (!AnyPoliceOnDuty(suspect))
+        if (!AnyPoliceOnDuty(suspect) || !InAop(coords))
         {
             return;
         }
@@ -531,8 +535,9 @@ public static class WantedSystem
 
     private static void AddHeat(Heat record, float amount, WantedCrime kind, Vector3 coords, bool seenByPolice)
     {
-        // No wanted levels while nobody is on duty as police: there is nobody to chase them. Staff /setwanted still works.
-        if (amount <= 0f || !AnyPoliceOnDuty(record.ServerId))
+        // No wanted levels while nobody is on duty as police (there is nobody to chase them), or for crimes well outside
+        // the AOP (players who are not part of the roleplay). Staff /setwanted still works.
+        if (amount <= 0f || !AnyPoliceOnDuty(record.ServerId) || !InAop(coords))
         {
             return;
         }
@@ -557,6 +562,22 @@ public static class WantedSystem
         Charged(record, before, (int)kind);
 
         Dispatch(record, kind, coords);
+    }
+
+    private static bool InAop(Vector3 coords) => _aop.Allows(coords.X, coords.Y);
+
+    private static void OnAop(string? name, string? areas, float margin)
+    {
+        var next = WantedAop.Parse(name, areas, margin);
+
+        if (next.Name != _aop.Name || next.Restricted != _aop.Restricted || Math.Abs(next.Margin - _aop.Margin) > 0.5f)
+        {
+            Log.Info(next.Restricted
+                ? $"[Wanted] AOP is {next.Name}: stars only count within {next.Margin:0} m of it."
+                : $"[Wanted] AOP is {(next.Name.Length > 0 ? next.Name : "not set")}: stars count everywhere.");
+        }
+
+        _aop = next;
     }
 
     private static bool AnyPoliceOnDuty(int except)

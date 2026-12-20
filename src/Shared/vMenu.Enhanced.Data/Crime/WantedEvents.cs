@@ -37,6 +37,9 @@ public static class WantedEvents
     // callerIsVictim, street, stars). Written to the CAD's cad_calls table when it exists.
     public const string CadCall = "vMenu.Enhanced:Wanted:CadCall";
 
+    // Server only, from wanted_aop.lua: (aopName, areas, marginMetres). See WantedAop for the areas text.
+    public const string Aop = "vMenu.Enhanced:Wanted:Aop";
+
     // Server only, from wanted_bridge.lua: (serverId, charid).
     public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
 

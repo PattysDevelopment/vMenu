@@ -34,6 +34,7 @@ lua54 'yes'
 -- Server assembly.
 server_scripts {
     'server/net_bridge.js',
+    'server/wanted_aop.lua',
     'server/wanted_bridge.lua',
     'server/vMenu.Enhanced.Core.Server.dll',
 }
