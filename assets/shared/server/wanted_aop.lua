@@ -4,7 +4,7 @@
 -- Where the AOP name comes from, first match wins:
 --   1. setr vMenu.Enhanced.Wanted.Aop "Sandy Shores"       (server.cfg or the server console, any time)
 --   2. GlobalState.aop / AOP / currentAOP / currentAop      (set by most AOP scripts)
---   3. exports.<resource>:getAOP() on your HUD / AOP resource. Name it with
+--   3. exports.<resource>:getAOP() on your HUD / AOP resource (sarp_hud is found by itself). Name another with
 --      setr vMenu.Enhanced.Wanted.AopResource "YourHudFolder"; without it SimpleHUD, ModernHUD and the other
 --      names in AOP_RESOURCES are tried.
 -- With none of these, or an AOP called "Statewide", stars work everywhere as before.
@@ -18,9 +18,9 @@
 local AOP_EVENT = 'vMenu.Enhanced:Wanted:Aop'
 local DEFAULT_MARGIN = 400.0
 
-local AOP_RESOURCES = { 'SimpleHUD', 'ModernHUD', 'aop', 'AOP', 'Badger-AOP', 'BadgerAOP', 'fax-aop', 'nd_aop', 'aopsystem' }
+local AOP_RESOURCES = { 'sarp_hud', 'SimpleHUD', 'ModernHUD', 'aop', 'AOP', 'Badger-AOP', 'BadgerAOP', 'fax-aop', 'nd_aop', 'aopsystem' }
 local AOP_EXPORTS = { 'getAOP', 'GetAOP', 'getAop', 'GetAop', 'getCurrentAOP', 'GetCurrentAOP' }
-local AOP_STATE_KEYS = { 'aop', 'AOP', 'currentAOP', 'currentAop', 'CurrentAOP' }
+local AOP_STATE_KEYS = { 'hud_aop', 'aop', 'AOP', 'currentAOP', 'currentAop', 'CurrentAOP' }
 
 -- Any of these words in the AOP name means the whole map.
 local STATEWIDE = { 'statewide', 'state wide', 'san andreas', 'whole map', 'full map', 'everywhere' }
