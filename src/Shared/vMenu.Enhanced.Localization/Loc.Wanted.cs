@@ -7,6 +7,15 @@ public static partial class Loc
         [English("~b~Dispatch~s~: ~y~{player}~s~ ({stars}★), {crime}.")]
         public const string Dispatch = "wanted.dispatch";
 
+        [English("~r~Wanted {stars}★~s~ for {crime}.")]
+        public const string Charged = "wanted.charged";
+
+        [English("~r~Wanted {stars}★~s~, set by staff.")]
+        public const string ChargedByStaff = "wanted.charged.staff";
+
+        [English("~b~Dispatch~s~: wanted suspect ~y~{player}~s~ ({stars}★) is back in the city.")]
+        public const string Returned = "wanted.returned";
+
         [English("shots fired")]
         public const string CrimeShots = "wanted.crime.shots";
 

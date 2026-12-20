@@ -32,6 +32,8 @@ local CREATE_TABLE = [[
         `last_coords` VARCHAR(128) NULL DEFAULT NULL,
         `reason` VARCHAR(255) NULL DEFAULT NULL,
         `is_online` TINYINT(1) NOT NULL DEFAULT 0,
+        `last_vehicle` VARCHAR(255) NULL DEFAULT NULL,
+        `last_seen_at` TIMESTAMP NULL DEFAULT NULL,
         `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         PRIMARY KEY (`char_id`),
         KEY `idx_character_heat_stars` (`stars`, `updated_at`)
@@ -52,6 +54,9 @@ local function ensureTable()
     if tableReady or not hasDatabase() then return tableReady end
 
     exports.oxmysql:query_async(CREATE_TABLE)
+    -- Tables made by the first version of this bridge lack the sighting columns.
+    exports.oxmysql:query_async('ALTER TABLE `character_heat` ADD COLUMN IF NOT EXISTS `last_vehicle` VARCHAR(255) NULL DEFAULT NULL AFTER `is_online`')
+    exports.oxmysql:query_async('ALTER TABLE `character_heat` ADD COLUMN IF NOT EXISTS `last_seen_at` TIMESTAMP NULL DEFAULT NULL AFTER `last_vehicle`')
 
     local old = exports.oxmysql:scalar_async([[
         SELECT COUNT(*) FROM information_schema.TABLES
@@ -95,6 +100,58 @@ local function coordsJson(x, y, z)
     x, y, z = round1(x), round1(y), round1(z) or 0.0
     if not x or not y or (x == 0 and y == 0) then return nil end
     return json.encode({ x = x, y = y, z = z })
+end
+
+-- GTA V vehicle colour indices (GET_VEHICLE_COLOURS) to names, for the panel and CAD.
+local COLOURS = {
+    [0] = 'Black', 'Graphite Black', 'Black Steel', 'Dark Silver', 'Silver', 'Blue Silver', 'Steel Grey',
+    'Shadow Silver', 'Stone Silver', 'Midnight Silver', 'Gun Metal', 'Anthracite Grey', 'Matte Black',
+    'Matte Grey', 'Matte Light Grey', 'Util Black', 'Util Black Poly', 'Util Dark Silver', 'Util Silver',
+    'Util Gun Metal', 'Util Shadow Silver', 'Worn Black', 'Worn Graphite', 'Worn Silver Grey', 'Worn Silver',
+    'Worn Blue Silver', 'Worn Shadow Silver', 'Red', 'Torino Red', 'Formula Red', 'Blaze Red', 'Graceful Red',
+    'Garnet Red', 'Desert Red', 'Cabernet Red', 'Candy Red', 'Sunrise Orange', 'Classic Gold', 'Orange',
+    'Matte Red', 'Matte Dark Red', 'Matte Orange', 'Matte Yellow', 'Util Red', 'Util Bright Red',
+    'Util Garnet Red', 'Worn Red', 'Worn Golden Red', 'Worn Dark Red', 'Dark Green', 'Racing Green',
+    'Sea Green', 'Olive Green', 'Green', 'Gasoline Blue Green', 'Matte Lime Green', 'Util Dark Green',
+    'Util Green', 'Worn Dark Green', 'Worn Green', 'Worn Sea Wash', 'Midnight Blue', 'Dark Blue', 'Saxony Blue',
+    'Blue', 'Mariner Blue', 'Harbor Blue', 'Diamond Blue', 'Surf Blue', 'Nautical Blue', 'Bright Blue',
+    'Purple Blue', 'Spinnaker Blue', 'Ultra Blue', 'Bright Blue', 'Util Dark Blue', 'Util Midnight Blue',
+    'Util Blue', 'Util Sea Foam Blue', 'Util Lightning Blue', 'Util Maui Blue', 'Util Bright Blue',
+    'Matte Dark Blue', 'Matte Blue', 'Matte Midnight Blue', 'Worn Dark Blue', 'Worn Blue', 'Worn Light Blue',
+    'Taxi Yellow', 'Race Yellow', 'Bronze', 'Yellow Bird', 'Lime', 'Champagne', 'Pueblo Beige', 'Dark Ivory',
+    'Choco Brown', 'Golden Brown', 'Light Brown', 'Straw Beige', 'Moss Brown', 'Biston Brown', 'Beechwood',
+    'Dark Beechwood', 'Choco Orange', 'Beach Sand', 'Sun Bleached Sand', 'Cream', 'Util Brown',
+    'Util Medium Brown', 'Util Light Brown', 'White', 'Frost White', 'Worn Honey Beige', 'Worn Brown',
+    'Worn Dark Brown', 'Worn Straw Beige', 'Brushed Steel', 'Brushed Black Steel', 'Brushed Aluminium',
+    'Chrome', 'Worn Off White', 'Util Off White', 'Worn Orange', 'Worn Light Orange', 'Securicor Green',
+    'Worn Taxi Yellow', 'Police Blue', 'Matte Green', 'Matte Brown', 'Worn Orange', 'Matte White', 'Worn White',
+    'Worn Olive Army Green', 'Pure White', 'Hot Pink', 'Salmon Pink', 'Vermillion Pink', 'Orange', 'Green',
+    'Blue', 'Black Blue', 'Black Purple', 'Black Red', 'Hunter Green', 'Purple', 'Very Dark Blue',
+    'Modshop Black', 'Matte Purple', 'Matte Dark Purple', 'Lava Red', 'Matte Forest Green', 'Matte Olive Drab',
+    'Matte Desert Brown', 'Matte Desert Tan', 'Matte Foliage Green', 'Alloy', 'Epsilon Blue', 'Pure Gold',
+    'Brushed Gold',
+}
+
+local function colourName(index)
+    index = tonumber(index)
+    return index and COLOURS[math.floor(index)] or nil
+end
+
+-- {"model","label","plate","color","primary","secondary"}, or nil when the suspect was on foot.
+local function vehicleJson(model, label, plate, primary, secondary)
+    if type(label) ~= 'string' or label == '' then return nil end
+    local p, s = colourName(primary), colourName(secondary)
+    local colour = p and s and p ~= s and (p .. ' / ' .. s) or p or s
+    local out = {
+        model = type(model) == 'string' and model ~= '' and model:lower():sub(1, 32) or nil,
+        label = label:sub(1, 48),
+        plate = type(plate) == 'string' and plate ~= '' and plate:sub(1, 12) or nil,
+        color = colour,
+        primary = tonumber(primary),
+        secondary = tonumber(secondary),
+    }
+    local text = json.encode(out)
+    return #text <= 255 and text or json.encode({ label = out.label, plate = out.plate })
 end
 
 local function characterLoaded(src, charid, name)
@@ -141,7 +198,7 @@ AddEventHandler('ND:characterUnloaded', function(src, character)
 end)
 
 -- Only the C# server raises this. Clients cannot raise a local server event.
-AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online)
+AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online, vModel, vLabel, plate, primary, secondary, spotted)
     if GetInvokingResource() ~= nil and GetInvokingResource() ~= GetCurrentResourceName() then return end
     charid = tonumber(charid)
     if not charid then return end
@@ -156,25 +213,38 @@ AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online)
     stars = math.max(0, math.min(5, math.floor(tonumber(stars) or 0)))
     reason = type(reason) == 'string' and reason ~= '' and reason:sub(1, 255) or nil
 
-    -- A save without a position keeps the last one the table has.
+    spotted = spotted == true or spotted == 1
+    local coords = coordsJson(x, y, z)
+
+    -- A save without a position keeps the last one the table has. last_seen_at and last_vehicle only move when a
+    -- real player actually saw the suspect since the last save. last_seen_at and last_vehicle are assigned before
+    -- last_coords, because MariaDB evaluates the list left to right.
     exports.oxmysql:update([[
-        INSERT INTO character_heat (char_id, character_name, heat_score, stars, last_coords, reason, is_online)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO character_heat
+            (char_id, character_name, heat_score, stars, last_coords, reason, is_online, last_vehicle, last_seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, IF(?, CURRENT_TIMESTAMP, NULL))
         ON DUPLICATE KEY UPDATE
+            last_seen_at = IF(?, CURRENT_TIMESTAMP, last_seen_at),
+            last_vehicle = IF(?, VALUES(last_vehicle), last_vehicle),
             character_name = COALESCE(VALUES(character_name), character_name),
             heat_score = VALUES(heat_score),
             stars = VALUES(stars),
             last_coords = COALESCE(VALUES(last_coords), last_coords),
             reason = VALUES(reason),
-            is_online = VALUES(is_online)
+            is_online = VALUES(is_online),
+            updated_at = CURRENT_TIMESTAMP
     ]], {
         charid,
         names[charid],
         tonumber(heat) or 0,
         stars,
-        coordsJson(x, y, z),
+        coords,
         reason,
         (online == true or online == 1) and 1 or 0,
+        spotted and vehicleJson(vModel, vLabel, plate, primary, secondary) or nil,
+        spotted and coords ~= nil,
+        spotted and coords ~= nil,
+        spotted,
     }, function(affected)
         if not loggedFirstSave and stars > 0 then
             loggedFirstSave = true

@@ -16,15 +16,26 @@ public static class WantedEvents
     // Server only, from wanted_bridge.lua: (serverId, charid, hasSavedRow, heat, lastX, lastY, lastZ, reason).
     public const string CharacterLoaded = "vMenu.Enhanced:Wanted:CharacterLoaded";
 
+    // Client to server, from a wanted player in a vehicle: (model hash, spawn name, display label). The server only keeps the label
+    // while it matches the model of the vehicle it can see the player in.
+    public const string ReportVehicle = "vMenu.Enhanced:Wanted:Vehicle";
+
+    // Server to on-duty police, when a character who is still wanted loads in: (suspectServerId, name, stars, x, y, z).
+    public const string Returned = "vMenu.Enhanced:Wanted:Returned";
+
     // Server only, from wanted_bridge.lua: (serverId, charid).
     public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
 
-    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ, reason, online). Written to
+    // Server only, to wanted_bridge.lua: (charid, heat, stars, lastX, lastY, lastZ, reason, online, vehicleModel,
+    // vehicleLabel, plate, primaryColour, secondaryColour, spotted). vehicleLabel is empty on foot. Written to
     // MariaDB's character_heat table, which the department web panel reads for its dispatch map.
     public const string Save = "vMenu.Enhanced:Wanted:Save";
 
     // Server to on-duty police: (suspectServerId, name, crime, x, y, z, stars).
     public const string Dispatch = "vMenu.Enhanced:Wanted:Dispatch";
+
+    // Server to the suspect, when their stars go up: (WantedCrime, stars). Crime 0 means staff set the level.
+    public const string Charged = "vMenu.Enhanced:Wanted:Charged";
 
     // Server to on-duty police: rows from WantedSuspect.Format, the whole list each time.
     public const string Suspects = "vMenu.Enhanced:Wanted:Suspects";
