@@ -29,6 +29,9 @@ client_script 'client/struct_natives.lua'
 -- Nearest postal for the location display, from the nearest-postal resource when it runs.
 client_script 'client/postal.lua'
 
+-- exports['<this resource>']:Notify(message, style, duration) for other resources.
+client_script 'client/notify.lua'
+
 node_version '22'
 
 -- The wanted system's ND_Core and oxmysql bridge is Lua.
