@@ -94,6 +94,7 @@ public static class PlayerWanted
 
         API.OnNetEvent(WantedEvents.Dispatch, new Action<int, string, int, float, float, float, int>(OnDispatch), false);
         API.OnNetEvent(WantedEvents.Suspects, new Action<string[]>(OnSuspects), false);
+        API.OnNetEvent(WantedEvents.Charged, new Action<int, int>(OnCharged), false);
     }
 
     // NPC police stay switched off for as long as the system is on, while the fake stars show the server's count.
@@ -322,6 +323,21 @@ public static class PlayerWanted
     }
 
     private static long Key(int suspect, WantedCrime crime) => ((long)suspect * 8) + (int)crime;
+
+    // Our own stars went up: say why, so a player knows what they did.
+    private static void OnCharged(int crime, int stars)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var starText = MenuText.Literal(Math.Clamp(stars, 0, 5).ToString(CultureInfo.InvariantCulture));
+
+        Notifications.Warning(crime == 0
+            ? MenuText.Key(Loc.Wanted.ChargedByStaff, ("stars", starText))
+            : MenuText.Key(Loc.Wanted.Charged, ("stars", starText), ("crime", MenuText.Key(CrimeKey((WantedCrime)crime)))));
+    }
 
     private static void OnDispatch(int suspect, string name, int crime, float x, float y, float z, int stars)
     {

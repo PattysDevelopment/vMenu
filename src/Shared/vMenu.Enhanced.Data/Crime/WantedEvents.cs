@@ -26,6 +26,9 @@ public static class WantedEvents
     // Server to on-duty police: (suspectServerId, name, crime, x, y, z, stars).
     public const string Dispatch = "vMenu.Enhanced:Wanted:Dispatch";
 
+    // Server to the suspect, when their stars go up: (WantedCrime, stars). Crime 0 means staff set the level.
+    public const string Charged = "vMenu.Enhanced:Wanted:Charged";
+
     // Server to on-duty police: rows from WantedSuspect.Format, the whole list each time.
     public const string Suspects = "vMenu.Enhanced:Wanted:Suspects";
 }

@@ -378,6 +378,7 @@ public static class WantedSystem
         }
 
         var now = Now();
+        var before = record.Stars;
 
         record.Score = Math.Min(MaxHeat, record.Score + amount);
         record.LastKnown = coords;
@@ -393,7 +394,18 @@ public static class WantedSystem
 
         Publish(record);
 
+        Charged(record, before, (int)kind);
+
         Dispatch(record, kind, coords);
+    }
+
+    // Tells the suspect why their stars just went up. Nothing when the stars stayed the same.
+    private static void Charged(Heat record, int before, int crime)
+    {
+        if (record.ServerId > 0 && record.Stars > before)
+        {
+            API.EmitClient(record.ServerId, WantedEvents.Charged, crime, record.Stars);
+        }
     }
 
     private static void Seen(Heat record, Vector3 coords)
@@ -861,6 +873,7 @@ public static class WantedSystem
     private static void SetStars(int serverId, int stars, string reason)
     {
         var record = Get(serverId);
+        var before = record.Stars;
 
         record.Reason = reason;
 
@@ -875,6 +888,7 @@ public static class WantedSystem
         }
 
         Publish(record);
+        Charged(record, before, 0);
         Save(record);
     }
 
