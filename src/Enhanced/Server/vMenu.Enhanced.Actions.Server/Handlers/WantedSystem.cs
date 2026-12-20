@@ -64,6 +64,9 @@ public static class WantedSystem
 
     private const int AssaultCooldownMs = 3000;
 
+    // How long the victim and bystanders have to call an assault in.
+    private const int ReportWindowMs = 25000;
+
     // A sighting this recent keeps the suspect locked: officers see them live, and their stars hold.
     private const int LockMs = 5000;
 
@@ -98,6 +101,11 @@ public static class WantedSystem
 
     private static readonly Dictionary<int, int> LastSighting = [];
 
+    // Assaults nobody has called in yet, by incident id.
+    private static readonly Dictionary<int, Incident> Incidents = [];
+
+    private static int _nextIncident;
+
     // The model each wanted player's client says it is driving, as (model hash, spawn name, label).
     private static readonly Dictionary<int, (int Model, string Name, string Label)> VehicleLabels = [];
 
@@ -125,6 +133,7 @@ public static class WantedSystem
         API.OnNetEvent(WantedEvents.ReportWitness, new Action<Player, int, int, bool>(OnWitness), false);
         API.OnNetEvent(WantedEvents.ReportSighting, new Action<Player, string>(OnSighting), false);
         API.OnNetEvent(WantedEvents.ReportOutfit, new Action<Player>(OnOutfitChanged), false);
+        API.OnNetEvent(WantedEvents.ReportCall, new Action<Player, int, string>(OnReportCall), false);
         API.OnNetEvent(WantedEvents.ReportVehicle, new Action<Player, int, string, string>(OnVehicleReport), false);
         API.OnEvent(DamageEvent, new Action<MessagePackBuffer?, MessagePackBuffer?>(OnDamage), false);
         API.OnEvent(DroppedEvent, new Action<int, string?>(OnPlayerDropped), false);
@@ -371,7 +380,153 @@ public static class WantedSystem
 
         Log.Info($"[Wanted] {Name(attacker)} ({attacker}{CharText(record)}): {Describe(kind)}, hurt {victim.Name} ({victim.ServerId}).");
 
-        AddHeat(record, heat, kind, attackerCoords, onPolice);
+        // Hurting an officer, or doing it where an on-duty officer is close enough to see, is automatic. Anything
+        // else only counts once the victim or a bystander calls it in.
+        var policeNearby = onPolice || PoliceWithin(attacker, ServerConfig.Value(WantedSettings.WitnessRange));
+
+        if (policeNearby)
+        {
+            AddHeat(record, heat, kind, attackerCoords, true);
+            return;
+        }
+
+        OpenIncident(record, attacker, victim.ServerId, attackerCoords);
+    }
+
+    private static bool PoliceWithin(int suspect, float range)
+    {
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != suspect && IsPolice(player.ServerId) && Near(player.ServerId, suspect, range, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Asks the victim and every other player within witness range whether to call 911. Nothing happens to the
+    // suspect unless one of them does.
+    private static void OpenIncident(Heat record, int suspect, int victim, Vector3 coords)
+    {
+        if (!AnyPoliceOnDuty(suspect))
+        {
+            return;
+        }
+
+        var now = Now();
+
+        foreach (var open in Incidents.Values)
+        {
+            if (open.RecordKey == record.Key && open.Victim == victim && now < open.ExpiresAt)
+            {
+                return;
+            }
+        }
+
+        var incident = new Incident
+        {
+            Id = ++_nextIncident,
+            RecordKey = record.Key,
+            Suspect = suspect,
+            Victim = victim,
+            Coords = coords,
+            ExpiresAt = now + ReportWindowMs,
+        };
+
+        incident.Callers.Add(victim);
+
+        var range = ServerConfig.Value(WantedSettings.WitnessRange);
+
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != suspect && player.ServerId != victim && Near(player.ServerId, suspect, range, out _))
+            {
+                incident.Callers.Add(player.ServerId);
+            }
+        }
+
+        Incidents[incident.Id] = incident;
+
+        foreach (var caller in incident.Callers)
+        {
+            API.EmitClient(caller, WantedEvents.ReportPrompt, incident.Id, caller == victim, ReportWindowMs / 1000, coords.X, coords.Y, coords.Z);
+        }
+    }
+
+    private static void OnReportCall([FromSource] Player source, int incidentId, string street)
+    {
+        var caller = source.Handle;
+
+        if (!Incidents.TryGetValue(incidentId, out var incident) || !incident.Callers.Contains(caller))
+        {
+            return;
+        }
+
+        Incidents.Remove(incidentId);
+        CloseIncident(incident, except: caller);
+
+        if (Now() >= incident.ExpiresAt || !Heats.TryGetValue(incident.RecordKey, out var record))
+        {
+            return;
+        }
+
+        AddHeat(record, ServerConfig.Value(WantedSettings.AssaultHeat), WantedCrime.Assault, incident.Coords, false);
+
+        var callerRecord = Active(caller);
+        var place = (street ?? string.Empty).Trim();
+
+        NativeFixer.EmitLocal(
+            WantedEvents.CadCall,
+            record.CharId,
+            record.ServerId > 0 ? Name(record.ServerId) : string.Empty,
+            Describe(WantedCrime.Assault),
+            incident.Coords.X,
+            incident.Coords.Y,
+            incident.Coords.Z,
+            callerRecord?.CharId ?? 0,
+            Name(caller),
+            caller == incident.Victim,
+            place.Length > 100 ? place.Substring(0, 100) : place,
+            record.Stars);
+
+        Log.Info($"[Wanted] {Name(caller)} ({caller}) called 911 about {Name(incident.Suspect)} ({incident.Suspect}{CharText(record)}).");
+    }
+
+    private static void CloseIncident(Incident incident, int except)
+    {
+        foreach (var caller in incident.Callers)
+        {
+            if (caller != except && Native.DoesPlayerExist(Targets.Id(caller)))
+            {
+                API.EmitClient(caller, WantedEvents.ReportClose, incident.Id);
+            }
+        }
+    }
+
+    private static void ExpireIncidents(int now)
+    {
+        List<int>? done = null;
+
+        foreach (var incident in Incidents.Values)
+        {
+            if (now >= incident.ExpiresAt)
+            {
+                (done ??= []).Add(incident.Id);
+            }
+        }
+
+        if (done is null)
+        {
+            return;
+        }
+
+        foreach (var id in done)
+        {
+            CloseIncident(Incidents[id], except: 0);
+            Incidents.Remove(id);
+        }
     }
 
     private static void AddHeat(Heat record, float amount, WantedCrime kind, Vector3 coords, bool seenByPolice)
@@ -741,6 +896,8 @@ public static class WantedSystem
                 Heats.Remove(key);
             }
         }
+
+        ExpireIncidents(now);
 
         if (++_ticks % BroadcastEveryTicks == 0)
         {
@@ -1250,6 +1407,23 @@ public static class WantedSystem
         {
             return null;
         }
+    }
+
+    private sealed class Incident
+    {
+        public int Id { get; init; }
+
+        public long RecordKey { get; init; }
+
+        public int Suspect { get; init; }
+
+        public int Victim { get; init; }
+
+        public Vector3 Coords { get; init; }
+
+        public int ExpiresAt { get; init; }
+
+        public HashSet<int> Callers { get; } = [];
     }
 
     private sealed class Heat

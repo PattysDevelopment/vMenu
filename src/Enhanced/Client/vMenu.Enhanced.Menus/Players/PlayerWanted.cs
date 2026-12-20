@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 
 using CitizenFX.FiveM.Client;
+using CitizenFX.FiveM.Shared;
 
 using vMenu.Enhanced.Configuration;
 using vMenu.Enhanced.Data.Crime;
@@ -11,6 +12,7 @@ using vMenu.Enhanced.Events;
 using vMenu.Enhanced.Localization;
 using vMenu.Enhanced.MenuFramework;
 using vMenu.Enhanced.Menus.Vehicles;
+using vMenu.Enhanced.Serialization;
 using vMenu.Enhanced.Storage;
 using vMenu.Enhanced.Ticks;
 
@@ -69,6 +71,13 @@ public static class PlayerWanted
 
     private static uint _reportedModel;
 
+    private const string CallCommand = "vmenu_911_call";
+
+    private const string IgnoreCommand = "vmenu_911_ignore";
+
+    // Open 911 prompts, newest last, with where the assault happened.
+    private static readonly List<(int Id, Vector3 At)> Reports = [];
+
     private static bool Enabled => ClientConfig.Value(WantedSettings.Enabled);
 
     private static bool LocalIsPolice => StateBags.Get<bool>(StateBags.LocalPlayerBag, PlayerStateKeys.LeoOnDuty);
@@ -99,6 +108,13 @@ public static class PlayerWanted
         API.OnNetEvent(WantedEvents.Suspects, new Action<string[]>(OnSuspects), false);
         API.OnNetEvent(WantedEvents.Charged, new Action<int, int>(OnCharged), false);
         API.OnNetEvent(WantedEvents.Returned, new Action<int, string, int, float, float, float>(OnReturned), false);
+        API.OnNetEvent(WantedEvents.ReportPrompt, new Action<int, bool, int, float, float, float>(OnReportPrompt), false);
+        API.OnNetEvent(WantedEvents.ReportClose, new Action<int>(CloseReport), false);
+
+        SharedAPI.Commands.RegisterCommand(CallCommand, false, new Action<string>(_ => CallNewestReport()));
+        SharedAPI.Commands.RegisterCommand(IgnoreCommand, false, new Action<string>(_ => IgnoreNewestReport()));
+        Native.RegisterKeyMapping(CallCommand, "vMenu: Call 911 about an assault you saw", "keyboard", "Y");
+        Native.RegisterKeyMapping(IgnoreCommand, "vMenu: Ignore the 911 prompt", "keyboard", "BACK");
     }
 
     // NPC police stay switched off for as long as the system is on, while the fake stars show the server's count.
@@ -521,5 +537,107 @@ public static class PlayerWanted
         var doomed = handle;
 
         Native.RemoveBlip(ref doomed);
+    }
+
+    // An assault happened to us or near us. Nothing is locked: the prompt is a small card with a key to call and a
+    // key to ignore, so a fight in progress carries on.
+    private static void OnReportPrompt(int id, bool victim, int seconds, float x, float y, float z)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        Reports.RemoveAll(r => r.Id == id);
+        Reports.Add((id, new Vector3(x, y, z)));
+
+        Native.SendNuiMessage(ClientJson.Serialize(new ReportPromptMessage
+        {
+            Id = id,
+            Title = Text(victim ? Loc.Wanted.ReportVictimTitle : Loc.Wanted.ReportWitnessTitle),
+            Text = Text(Loc.Wanted.ReportText),
+            CallLabel = Text(Loc.Wanted.ReportCallButton),
+            IgnoreLabel = Text(Loc.Wanted.ReportIgnoreButton),
+            CallKey = KeyName(CallCommand, "Y"),
+            IgnoreKey = KeyName(IgnoreCommand, "BACKSPACE"),
+            Seconds = Math.Max(1, seconds),
+        }));
+    }
+
+    private static void CloseReport(int id)
+    {
+        Reports.RemoveAll(r => r.Id == id);
+        Native.SendNuiMessage(ClientJson.Serialize(new ReportCloseMessage { Id = id }));
+    }
+
+    private static void CallNewestReport()
+    {
+        if (Reports.Count == 0)
+        {
+            return;
+        }
+
+        var (id, at) = Reports[Reports.Count - 1];
+
+        CloseReport(id);
+
+        Native.GetStreetNameAtCoord(at.X, at.Y, at.Z, out var street, out var crossing);
+
+        var place = Native.GetStreetNameFromHashKey((uint)street);
+
+        if (crossing != 0)
+        {
+            place += " / " + Native.GetStreetNameFromHashKey((uint)crossing);
+        }
+
+        API.EmitServer(WantedEvents.ReportCall, id, place);
+
+        Notifications.Info(MenuText.Key(Loc.Wanted.ReportPlaced));
+    }
+
+    private static void IgnoreNewestReport()
+    {
+        if (Reports.Count > 0)
+        {
+            CloseReport(Reports[Reports.Count - 1].Id);
+        }
+    }
+
+    private static string Text(string key) => MenuText.Key(key).Resolve(Localizer.Current);
+
+    // The key the player actually bound, as the game prints it, so a rebind shows the right letter.
+    private static string KeyName(string command, string fallback)
+    {
+        var button = Native.GetControlInstructionalButton(0, API.HashSigned(command) | int.MinValue, true) ?? string.Empty;
+
+        return button.StartsWith("t_", StringComparison.Ordinal) && button.Length > 2 ? button.Substring(2) : fallback;
+    }
+
+    private sealed class ReportPromptMessage
+    {
+        public string Type { get; } = "report_prompt";
+
+        public required int Id { get; init; }
+
+        public required string Title { get; init; }
+
+        public required string Text { get; init; }
+
+        public required string CallLabel { get; init; }
+
+        public required string IgnoreLabel { get; init; }
+
+        public required string CallKey { get; init; }
+
+        public required string IgnoreKey { get; init; }
+
+        public required int Seconds { get; init; }
+    }
+
+    private sealed class ReportCloseMessage
+    {
+        public string Type { get; } = "report_prompt_close";
+
+        public required int Id { get; init; }
     }
 }

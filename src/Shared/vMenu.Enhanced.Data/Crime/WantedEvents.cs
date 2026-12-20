@@ -23,6 +23,20 @@ public static class WantedEvents
     // Server to on-duty police, when a character who is still wanted loads in: (suspectServerId, name, stars, x, y, z).
     public const string Returned = "vMenu.Enhanced:Wanted:Returned";
 
+    // Server to the victim and nearby players of an assault: (incidentId, isVictim, seconds, x, y, z). Assault only
+    // gives stars once one of them calls it in.
+    public const string ReportPrompt = "vMenu.Enhanced:Wanted:ReportPrompt";
+
+    // Server to everyone who still has that prompt: (incidentId). Somebody called, or it ran out.
+    public const string ReportClose = "vMenu.Enhanced:Wanted:ReportClose";
+
+    // Client to server, from somebody holding a prompt: (incidentId, street). The street is only text for the call.
+    public const string ReportCall = "vMenu.Enhanced:Wanted:ReportCall";
+
+    // Server only, to wanted_bridge.lua: (suspectCharId, suspectName, crime, x, y, z, callerCharId, callerName,
+    // callerIsVictim, street, stars). Written to the CAD's cad_calls table when it exists.
+    public const string CadCall = "vMenu.Enhanced:Wanted:CadCall";
+
     // Server only, from wanted_bridge.lua: (serverId, charid).
     public const string CharacterUnloaded = "vMenu.Enhanced:Wanted:CharacterUnloaded";
 

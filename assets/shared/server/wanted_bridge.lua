@@ -254,6 +254,90 @@ AddEventHandler(SAVE, function(charid, heat, stars, x, y, z, reason, online, vMo
     end)
 end)
 
+-- A player called 911 about an assault through the in-game prompt. Only the C# server raises this. The call goes
+-- into the web CAD's calls list (mamba-web cad_calls) when that table exists; without the CAD nothing is written.
+local CAD_CALL = 'vMenu.Enhanced:Wanted:CadCall'
+local cadTable = nil
+
+local function hasCadTable()
+    if cadTable ~= nil then return cadTable end
+    local row = exports.oxmysql:single_async(
+        "SELECT COUNT(*) AS n FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'cad_calls'")
+    cadTable = row ~= nil and tonumber(row.n) == 1
+    if not cadTable then
+        print('^3[vMenu wanted] cad_calls does not exist, so 911 calls are not sent to the web CAD (run cad/sql/004_cad.sql).^7')
+    end
+    return cadTable
+end
+
+local function postalAt(x, y, z)
+    if GetResourceState('nearest-postal') ~= 'started' then return nil end
+    local ok, postal = pcall(function()
+        return exports['nearest-postal']:getPostalServer(vector3(x, y, z))
+    end)
+    if ok and type(postal) == 'table' and postal.code then return tostring(postal.code):sub(1, 16) end
+    return nil
+end
+
+local function vehicleText(raw)
+    local ok, vehicle = pcall(json.decode, raw or '')
+    if not ok or type(vehicle) ~= 'table' then return nil end
+    local parts = {}
+    if vehicle.color and vehicle.color ~= '' then parts[#parts + 1] = vehicle.color end
+    parts[#parts + 1] = vehicle.label or vehicle.model or 'vehicle'
+    local text = table.concat(parts, ' ')
+    if vehicle.plate and vehicle.plate ~= '' then text = text .. ' (plate ' .. vehicle.plate .. ')' end
+    return text
+end
+
+AddEventHandler(CAD_CALL, function(charid, playerName, crime, x, y, z, callerCharId, callerName, callerIsVictim, street, stars)
+    if GetInvokingResource() ~= nil and GetInvokingResource() ~= GetCurrentResourceName() then return end
+    if not hasDatabase() then return end
+
+    CreateThread(function()
+        if not hasCadTable() then return end
+
+        charid, callerCharId = tonumber(charid) or 0, tonumber(callerCharId) or 0
+        x, y, z = tonumber(x) or 0.0, tonumber(y) or 0.0, tonumber(z) or 0.0
+        local suspect = names[charid] or (playerName ~= '' and playerName) or 'Unknown person'
+        local caller = names[callerCharId] or (callerName ~= '' and callerName) or 'Anonymous'
+        local place = type(street) == 'string' and street ~= '' and street or nil
+        local postal = postalAt(x, y, z)
+        crime = type(crime) == 'string' and crime ~= '' and (crime:sub(1, 1):upper() .. crime:sub(2)) or 'Assault'
+
+        local vehicle
+        if charid > 0 then
+            local row = exports.oxmysql:single_async('SELECT last_vehicle FROM character_heat WHERE char_id = ?', { charid })
+            vehicle = row and vehicleText(row.last_vehicle)
+        end
+
+        local lines = {
+            ('%s reported by %s (%s).'):format(crime, caller, callerIsVictim and 'victim' or 'witness'),
+            ('Suspect: %s%s.'):format(suspect, charid > 0 and (' (character #' .. charid .. ')') or ''),
+            ('Wanted level: %d star(s).'):format(tonumber(stars) or 0),
+        }
+        if vehicle then lines[#lines + 1] = ('Last seen vehicle: %s.'):format(vehicle) end
+        lines[#lines + 1] = ('Coordinates: %.1f, %.1f.'):format(x, y)
+
+        local id = exports.oxmysql:insert_async([[
+            INSERT INTO cad_calls (code, title, location, postal, priority, status, description, units, department, created_by)
+            VALUES (?, ?, ?, ?, 2, 'pending', ?, '[]', NULL, 'vMenu 911')
+        ]], {
+            '10-10',
+            (('%s reported: %s'):format(crime, suspect)):sub(1, 160),
+            place and place:sub(1, 160) or nil,
+            postal,
+            table.concat(lines, '\n'),
+        })
+
+        if id then
+            exports.oxmysql:insert_async('INSERT INTO cad_call_log (call_id, author, text) VALUES (?, ?, ?)',
+                { id, 'vMenu 911', ('911 call from %s'):format(caller):sub(1, 1000) })
+            print(('[vMenu wanted] 911 call %d sent to the CAD: %s reported %s.'):format(id, caller, suspect))
+        end
+    end)
+end)
+
 -- After a vMenu restart, pick up every character that is already loaded.
 CreateThread(function()
     Wait(2000)
