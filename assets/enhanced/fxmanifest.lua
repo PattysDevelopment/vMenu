@@ -25,6 +25,12 @@ files {
 -- Client assembly
 client_script 'client/vMenu.Enhanced.Core.dll'
 
+-- Nearest postal for the location display, from the nearest-postal resource when it runs.
+client_script 'client/postal.lua'
+
+-- exports['<this resource>']:Notify(message, style, duration) for other resources.
+client_script 'client/notify.lua'
+
 -- Linux TLS bridge: net_bridge.js carries HTTPS and WebSocket traffic on Linux and needs Node 22.
 node_version '22'
 
