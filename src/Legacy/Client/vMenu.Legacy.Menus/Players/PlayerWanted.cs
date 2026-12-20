@@ -9,6 +9,8 @@ using vMenu.Enhanced.Data.Ticks;
 using vMenu.Enhanced.Events;
 using vMenu.Enhanced.Localization;
 using vMenu.Enhanced.MenuFramework;
+using vMenu.Enhanced.Menus.Vehicles;
+using vMenu.Enhanced.Serialization;
 using vMenu.Enhanced.Storage;
 using vMenu.Enhanced.Ticks;
 
@@ -69,6 +71,15 @@ public static class PlayerWanted
 
     private static string? _outfit;
 
+    private static uint _reportedModel;
+
+    private const string CallCommand = "vmenu_911_call";
+
+    private const string IgnoreCommand = "vmenu_911_ignore";
+
+    // Open 911 prompts, newest last, with where the assault happened.
+    private static readonly List<(int Id, Vector3 At)> Reports = [];
+
     private static bool Enabled => ClientConfig.Value(WantedSettings.Enabled);
 
     private static bool LocalIsPolice => StateBags.Get<bool>(StateBags.LocalPlayerBag, PlayerStateKeys.LeoOnDuty);
@@ -97,6 +108,15 @@ public static class PlayerWanted
 
         Script.EventHandlers[WantedEvents.Dispatch] += new Action<int, string, int, float, float, float, int>(OnDispatch);
         Script.EventHandlers[WantedEvents.Suspects] += new Action<object>(rows => OnSuspects(Payload.Strings(rows)));
+        Script.EventHandlers[WantedEvents.Charged] += new Action<int, int>(OnCharged);
+        Script.EventHandlers[WantedEvents.Returned] += new Action<int, string, int, float, float, float>(OnReturned);
+        Script.EventHandlers[WantedEvents.ReportPrompt] += new Action<int, bool, int, float, float, float>(OnReportPrompt);
+        Script.EventHandlers[WantedEvents.ReportClose] += new Action<int>(CloseReport);
+
+        Commands.Register(CallCommand, false, () => CallNewestReport());
+        Commands.Register(IgnoreCommand, false, () => IgnoreNewestReport());
+        API.RegisterKeyMapping(CallCommand, "vMenu: Call 911 about an assault you saw", "keyboard", "Y");
+        API.RegisterKeyMapping(IgnoreCommand, "vMenu: Ignore the 911 prompt", "keyboard", "BACK");
     }
 
     // NPC police stay switched off for as long as the system is on, while the fake stars show the server's count.
@@ -121,6 +141,36 @@ public static class PlayerWanted
         var stars = Math.Clamp(StateBags.Get<int>(StateBags.LocalPlayerBag, PlayerStateKeys.Wanted), 0, 5);
 
         API.SetFakeWantedLevel(stars);
+
+        ReportVehicle(stars);
+    }
+
+    // While wanted, tell the server what we are driving, so the police and the department panel can name it.
+    // The server checks the model against the vehicle it can see us in.
+    private static void ReportVehicle(int stars)
+    {
+        var vehicle = stars > 0 ? API.GetVehiclePedIsIn(API.PlayerPedId(), false) : 0;
+
+        if (vehicle == 0)
+        {
+            _reportedModel = 0;
+            return;
+        }
+
+        var model = (uint)NativeFixer.GetEntityModel(vehicle);
+
+        if (model == _reportedModel)
+        {
+            return;
+        }
+
+        _reportedModel = model;
+
+        BaseScript.TriggerServerEvent(
+            WantedEvents.ReportVehicle,
+            unchecked((int)model),
+            VehicleModelNames.Resolve(model),
+            VehicleSpawning.DisplayName(model));
     }
 
     private static void StopSuppressing()
@@ -326,6 +376,53 @@ public static class PlayerWanted
 
     private static long Key(int suspect, WantedCrime crime) => ((long)suspect * 8) + (int)crime;
 
+    // Our own stars went up: say why, so a player knows what they did.
+    private static void OnCharged(int crime, int stars)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var starText = MenuText.Literal(Math.Clamp(stars, 0, 5).ToString(CultureInfo.InvariantCulture));
+
+        Notifications.Warning(crime == 0
+            ? MenuText.Key(Loc.Wanted.ChargedByStaff, ("stars", starText))
+            : MenuText.Key(Loc.Wanted.Charged, ("stars", starText), ("crime", MenuText.Key(CrimeKey((WantedCrime)crime)))));
+    }
+
+    // A character who logged off wanted has loaded back in: alert, with a dispatch blip where they were last seen.
+    private static void OnReturned(int suspect, string name, int stars, float x, float y, float z)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var player = MenuText.Literal(name);
+
+        Notifications.Warning(MenuText.Key(
+            Loc.Wanted.Returned,
+            ("player", player),
+            ("stars", MenuText.Literal(stars.ToString(CultureInfo.InvariantCulture)))));
+
+        if (x == 0f && y == 0f)
+        {
+            return;
+        }
+
+        var blip = API.AddBlipForCoord(x, y, z);
+
+        API.SetBlipSprite(blip, DispatchSprite);
+        API.SetBlipColour(blip, RedBlip);
+        API.SetBlipScale(blip, 1.1f);
+        Name(blip, MenuText.Key(Loc.Wanted.DispatchBlip, ("player", player)));
+
+        DispatchBlips.Add(blip);
+
+        _ = RemoveLaterAsync(blip, Math.Max(1, ClientConfig.Value(WantedSettings.DispatchBlipSeconds)) * 1000);
+    }
+
     private static void OnDispatch(int suspect, string name, int crime, float x, float y, float z, int stars)
     {
         if (!Enabled)
@@ -442,5 +539,107 @@ public static class PlayerWanted
         var doomed = handle;
 
         NativeFixer.RemoveBlip(ref doomed);
+    }
+
+    // An assault happened to us or near us. Nothing is locked: the prompt is a small card with a key to call and a
+    // key to ignore, so a fight in progress carries on.
+    private static void OnReportPrompt(int id, bool victim, int seconds, float x, float y, float z)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        Reports.RemoveAll(r => r.Id == id);
+        Reports.Add((id, new Vector3(x, y, z)));
+
+        API.SendNuiMessage(ClientJson.Serialize(new ReportPromptMessage
+        {
+            Id = id,
+            Title = Text(victim ? Loc.Wanted.ReportVictimTitle : Loc.Wanted.ReportWitnessTitle),
+            Text = Text(Loc.Wanted.ReportText),
+            CallLabel = Text(Loc.Wanted.ReportCallButton),
+            IgnoreLabel = Text(Loc.Wanted.ReportIgnoreButton),
+            CallKey = KeyName(CallCommand, "Y"),
+            IgnoreKey = KeyName(IgnoreCommand, "BACKSPACE"),
+            Seconds = Math.Max(1, seconds),
+        }));
+    }
+
+    private static void CloseReport(int id)
+    {
+        Reports.RemoveAll(r => r.Id == id);
+        API.SendNuiMessage(ClientJson.Serialize(new ReportCloseMessage { Id = id }));
+    }
+
+    private static void CallNewestReport()
+    {
+        if (Reports.Count == 0)
+        {
+            return;
+        }
+
+        var (id, at) = Reports[Reports.Count - 1];
+
+        CloseReport(id);
+
+        NativeFixer.GetStreetNameAtCoord(at.X, at.Y, at.Z, out var street, out var crossing);
+
+        var place = API.GetStreetNameFromHashKey((uint)street);
+
+        if (crossing != 0)
+        {
+            place += " / " + API.GetStreetNameFromHashKey((uint)crossing);
+        }
+
+        BaseScript.TriggerServerEvent(WantedEvents.ReportCall, id, place);
+
+        Notifications.Info(MenuText.Key(Loc.Wanted.ReportPlaced));
+    }
+
+    private static void IgnoreNewestReport()
+    {
+        if (Reports.Count > 0)
+        {
+            CloseReport(Reports[Reports.Count - 1].Id);
+        }
+    }
+
+    private static string Text(string key) => MenuText.Key(key).Resolve(Localizer.Current);
+
+    // The key the player actually bound, as the game prints it, so a rebind shows the right letter.
+    private static string KeyName(string command, string fallback)
+    {
+        var button = NativeFixer.GetControlInstructionalButton(0, API.GetHashKey(command) | int.MinValue, true) ?? string.Empty;
+
+        return button.StartsWith("t_", StringComparison.Ordinal) && button.Length > 2 ? button.Substring(2) : fallback;
+    }
+
+    private sealed class ReportPromptMessage
+    {
+        public string Type { get; } = "report_prompt";
+
+        public required int Id { get; init; }
+
+        public required string Title { get; init; }
+
+        public required string Text { get; init; }
+
+        public required string CallLabel { get; init; }
+
+        public required string IgnoreLabel { get; init; }
+
+        public required string CallKey { get; init; }
+
+        public required string IgnoreKey { get; init; }
+
+        public required int Seconds { get; init; }
+    }
+
+    private sealed class ReportCloseMessage
+    {
+        public string Type { get; } = "report_prompt_close";
+
+        public required int Id { get; init; }
     }
 }

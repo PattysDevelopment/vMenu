@@ -64,6 +64,9 @@ public static class WantedSystem
 
     private const int AssaultCooldownMs = 3000;
 
+    // How long the victim and bystanders have to call an assault in.
+    private const int ReportWindowMs = 25000;
+
     // A sighting this recent keeps the suspect locked: officers see them live, and their stars hold.
     private const int LockMs = 5000;
 
@@ -82,6 +85,9 @@ public static class WantedSystem
 
     private const int SaveEveryTicks = 60;
 
+    // Online wanted characters are written this often so the department panel's map can follow them.
+    private const int LiveSaveEveryTicks = 5;
+
     // Heat records: keyed by charid when the player has an ND_Core character, otherwise by minus the server id.
     private static readonly Dictionary<long, Heat> Heats = [];
 
@@ -95,6 +101,14 @@ public static class WantedSystem
 
     private static readonly Dictionary<int, int> LastSighting = [];
 
+    // Assaults nobody has called in yet, by incident id.
+    private static readonly Dictionary<int, Incident> Incidents = [];
+
+    private static int _nextIncident;
+
+    // The model each wanted player's client says it is driving, as (model hash, spawn name, label).
+    private static readonly Dictionary<int, (int Model, string Name, string Label)> VehicleLabels = [];
+
     private static readonly HashSet<int> PoliceShown = [];
 
     private static bool _registered;
@@ -106,6 +120,9 @@ public static class WantedSystem
     private static bool Enabled => ServerConfig.Value(WantedSettings.Enabled);
 
     private static string PoliceRole => ServerConfig.Value(WantedSettings.PoliceRole);
+
+    // Stars are only given inside the current AOP (plus a margin). Set by wanted_aop.lua; statewide until it speaks.
+    private static WantedAop _aop = WantedAop.Anywhere;
 
     public static void Register()
     {
@@ -119,11 +136,14 @@ public static class WantedSystem
         API.OnNetEvent(WantedEvents.ReportWitness, new Action<Player, int, int, bool>(OnWitness), false);
         API.OnNetEvent(WantedEvents.ReportSighting, new Action<Player, string>(OnSighting), false);
         API.OnNetEvent(WantedEvents.ReportOutfit, new Action<Player>(OnOutfitChanged), false);
+        API.OnNetEvent(WantedEvents.ReportCall, new Action<Player, int, string>(OnReportCall), false);
+        API.OnNetEvent(WantedEvents.ReportVehicle, new Action<Player, int, string, string>(OnVehicleReport), false);
         API.OnEvent(DamageEvent, new Action<MessagePackBuffer?, MessagePackBuffer?>(OnDamage), false);
         API.OnEvent(DroppedEvent, new Action<int, string?>(OnPlayerDropped), false);
 
         // Local events, so only a server resource (wanted_bridge.lua) can raise them.
-        API.OnEvent(WantedEvents.CharacterLoaded, new Action<int, int, bool, float, float, float, float>(OnCharacterLoaded), false);
+        API.OnEvent(WantedEvents.CharacterLoaded, new Action<int, int, bool, float, float, float, float, string?>(OnCharacterLoaded), false);
+        API.OnEvent(WantedEvents.Aop, new Action<string?, string?, float>(OnAop), false);
         API.OnEvent(WantedEvents.CharacterUnloaded, new Action<int, int>(OnCharacterUnloaded), false);
 
         SharedAPI.Commands.RegisterCommand(ClearCommand, false, new Action<int, string>(OnClearCommand));
@@ -143,6 +163,19 @@ public static class WantedSystem
         ServerTickRegistry.Register("Wanted.Tick", Tick, TickRate.Every(TickMs));
 
         _wasEnabled = Enabled;
+
+        ShareEnabled(_wasEnabled);
+    }
+
+    // Clients only switch off NPC police and GTA's own stars when they see the system on. A server.cfg that uses
+    // `set` instead of `setr` for vMenu.Enhanced.Wanted.Enabled would hide it from them, so publish it ourselves.
+    private static void ShareEnabled(bool enabled)
+    {
+        Native.SetConvarReplicated(WantedSettings.Enabled.Name, enabled ? "true" : "false");
+
+        Log.Info(enabled
+            ? "[Wanted] The player driven wanted system is on: NPC police are off and heat is saved to character_heat."
+            : "[Wanted] The player driven wanted system is off (vMenu.Enhanced.Wanted.Enabled). GTA's own NPC police and stars apply.");
     }
 
     public static bool IsPolice(int serverId) => DutyGate.IsOnDutyAs(serverId, PoliceRole);
@@ -351,21 +384,171 @@ public static class WantedSystem
 
         Log.Info($"[Wanted] {Name(attacker)} ({attacker}{CharText(record)}): {Describe(kind)}, hurt {victim.Name} ({victim.ServerId}).");
 
-        AddHeat(record, heat, kind, attackerCoords, onPolice);
+        // Hurting an officer, or doing it where an on-duty officer is close enough to see, is automatic. Anything
+        // else only counts once the victim or a bystander calls it in.
+        var policeNearby = onPolice || PoliceWithin(attacker, ServerConfig.Value(WantedSettings.WitnessRange));
+
+        if (policeNearby)
+        {
+            AddHeat(record, heat, kind, attackerCoords, true);
+            return;
+        }
+
+        OpenIncident(record, attacker, victim.ServerId, attackerCoords);
     }
 
-    private static void AddHeat(Heat record, float amount, WantedCrime kind, Vector3 coords, bool seenByPolice)
+    private static bool PoliceWithin(int suspect, float range)
     {
-        if (amount <= 0f)
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != suspect && IsPolice(player.ServerId) && Near(player.ServerId, suspect, range, out _))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Asks the victim and every other player within witness range whether to call 911. Nothing happens to the
+    // suspect unless one of them does.
+    private static void OpenIncident(Heat record, int suspect, int victim, Vector3 coords)
+    {
+        if (!AnyPoliceOnDuty(suspect) || !InAop(coords))
         {
             return;
         }
 
         var now = Now();
 
+        foreach (var open in Incidents.Values)
+        {
+            if (open.RecordKey == record.Key && open.Victim == victim && now < open.ExpiresAt)
+            {
+                return;
+            }
+        }
+
+        var incident = new Incident
+        {
+            Id = ++_nextIncident,
+            RecordKey = record.Key,
+            Suspect = suspect,
+            Victim = victim,
+            Coords = coords,
+            ExpiresAt = now + ReportWindowMs,
+        };
+
+        incident.Callers.Add(victim);
+
+        var range = ServerConfig.Value(WantedSettings.WitnessRange);
+
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != suspect && player.ServerId != victim && Near(player.ServerId, suspect, range, out _))
+            {
+                incident.Callers.Add(player.ServerId);
+            }
+        }
+
+        Incidents[incident.Id] = incident;
+
+        foreach (var caller in incident.Callers)
+        {
+            API.EmitClient(caller, WantedEvents.ReportPrompt, incident.Id, caller == victim, ReportWindowMs / 1000, coords.X, coords.Y, coords.Z);
+        }
+    }
+
+    private static void OnReportCall([FromSource] Player source, int incidentId, string street)
+    {
+        var caller = source.Handle;
+
+        if (!Incidents.TryGetValue(incidentId, out var incident) || !incident.Callers.Contains(caller))
+        {
+            return;
+        }
+
+        Incidents.Remove(incidentId);
+        CloseIncident(incident, except: caller);
+
+        if (Now() >= incident.ExpiresAt || !Heats.TryGetValue(incident.RecordKey, out var record))
+        {
+            return;
+        }
+
+        AddHeat(record, ServerConfig.Value(WantedSettings.AssaultHeat), WantedCrime.Assault, incident.Coords, false);
+
+        var callerRecord = Active(caller);
+        var place = (street ?? string.Empty).Trim();
+
+        NativeFixer.EmitLocal(
+            WantedEvents.CadCall,
+            record.CharId,
+            record.ServerId > 0 ? Name(record.ServerId) : string.Empty,
+            Describe(WantedCrime.Assault),
+            incident.Coords.X,
+            incident.Coords.Y,
+            incident.Coords.Z,
+            callerRecord?.CharId ?? 0,
+            Name(caller),
+            caller == incident.Victim,
+            place.Length > 100 ? place.Substring(0, 100) : place,
+            record.Stars);
+
+        Log.Info($"[Wanted] {Name(caller)} ({caller}) called 911 about {Name(incident.Suspect)} ({incident.Suspect}{CharText(record)}).");
+    }
+
+    private static void CloseIncident(Incident incident, int except)
+    {
+        foreach (var caller in incident.Callers)
+        {
+            if (caller != except && Native.DoesPlayerExist(Targets.Id(caller)))
+            {
+                API.EmitClient(caller, WantedEvents.ReportClose, incident.Id);
+            }
+        }
+    }
+
+    private static void ExpireIncidents(int now)
+    {
+        List<int>? done = null;
+
+        foreach (var incident in Incidents.Values)
+        {
+            if (now >= incident.ExpiresAt)
+            {
+                (done ??= []).Add(incident.Id);
+            }
+        }
+
+        if (done is null)
+        {
+            return;
+        }
+
+        foreach (var id in done)
+        {
+            CloseIncident(Incidents[id], except: 0);
+            Incidents.Remove(id);
+        }
+    }
+
+    private static void AddHeat(Heat record, float amount, WantedCrime kind, Vector3 coords, bool seenByPolice)
+    {
+        // No wanted levels while nobody is on duty as police (there is nobody to chase them), or for crimes well outside
+        // the AOP (players who are not part of the roleplay). Staff /setwanted still works.
+        if (amount <= 0f || !AnyPoliceOnDuty(record.ServerId) || !InAop(coords))
+        {
+            return;
+        }
+
+        var now = Now();
+        var before = record.Stars;
+
         record.Score = Math.Min(MaxHeat, record.Score + amount);
-        record.LastKnown = coords;
+        Spot(record, coords);
         record.LastCrimeAt = now;
+        record.Reason = Describe(kind);
         record.OutfitBoostUsed = false;
         record.Dirty = true;
 
@@ -376,13 +559,122 @@ public static class WantedSystem
 
         Publish(record);
 
+        Charged(record, before, (int)kind);
+
         Dispatch(record, kind, coords);
+    }
+
+    private static bool InAop(Vector3 coords) => _aop.Allows(coords.X, coords.Y);
+
+    private static void OnAop(string? name, string? areas, float margin)
+    {
+        var next = WantedAop.Parse(name, areas, margin);
+
+        if (next.Name != _aop.Name || next.Restricted != _aop.Restricted || Math.Abs(next.Margin - _aop.Margin) > 0.5f)
+        {
+            Log.Info(next.Restricted
+                ? $"[Wanted] AOP is {next.Name}: stars only count within {next.Margin:0} m of it."
+                : $"[Wanted] AOP is {(next.Name.Length > 0 ? next.Name : "not set")}: stars count everywhere.");
+        }
+
+        _aop = next;
+    }
+
+    private static bool AnyPoliceOnDuty(int except)
+    {
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != except && IsPolice(player.ServerId))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Tells the suspect why their stars just went up. Nothing when the stars stayed the same.
+    private static void Charged(Heat record, int before, int crime)
+    {
+        if (record.ServerId > 0 && record.Stars > before)
+        {
+            API.EmitClient(record.ServerId, WantedEvents.Charged, crime, record.Stars);
+        }
     }
 
     private static void Seen(Heat record, Vector3 coords)
     {
         record.LastSeenAt = Now();
+        Spot(record, coords);
+    }
+
+    // A real player saw where the suspect is (an officer, a witness, or just someone close by). This is the only way
+    // the last-known position, and the vehicle they were in, ever move.
+    private static void Spot(Heat record, Vector3 coords)
+    {
         record.LastKnown = coords;
+        record.Spotted = true;
+
+        if (record.ServerId <= 0 || Targets.PedOf(record.ServerId) is not { } ped)
+        {
+            return;
+        }
+
+        var vehicle = Native.GetVehiclePedIsIn(ped, false);
+
+        if (vehicle == 0)
+        {
+            record.VehicleModel = string.Empty;
+            record.VehicleLabel = string.Empty;
+            record.VehiclePlate = string.Empty;
+            return;
+        }
+
+        var model = unchecked((int)(uint)Native.GetEntityModel(vehicle));
+        int primary = -1, secondary = -1;
+        Native.GetVehicleColours(vehicle, out primary, out secondary);
+
+        record.VehiclePlate = (Native.GetVehicleNumberPlateText(vehicle) ?? string.Empty).Trim();
+        record.VehiclePrimary = primary;
+        record.VehicleSecondary = secondary;
+        var named = VehicleLabels.TryGetValue(record.ServerId, out var known) && known.Model == model;
+
+        record.VehicleModel = named ? known.Name : string.Empty;
+        record.VehicleLabel = named ? known.Label : "Unknown vehicle";
+    }
+
+    // The suspect's own client names the model it is driving; the server keeps it only for the model it can see.
+    private static void OnVehicleReport([FromSource] Player source, int model, string name, string label)
+    {
+        var serverId = source.Handle;
+
+        if (string.IsNullOrWhiteSpace(label) || label.Length > 64 || (name?.Length ?? 0) > 64 || Targets.PedOf(serverId) is not { } ped)
+        {
+            return;
+        }
+
+        var vehicle = Native.GetVehiclePedIsIn(ped, false);
+
+        if (vehicle != 0 && unchecked((int)(uint)Native.GetEntityModel(vehicle)) == model)
+        {
+            VehicleLabels[serverId] = (model, (name ?? string.Empty).Trim(), label.Trim());
+        }
+    }
+
+    // A character who logged off wanted is back: every on-duty officer hears about it, with a blip where they were last seen.
+    private static void AlertReturned(Heat record)
+    {
+        var suspect = record.ServerId;
+        var name = Name(suspect);
+        var at = record.LastKnown;
+
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != suspect && IsPolice(player.ServerId))
+            {
+                API.EmitClient(player.ServerId, WantedEvents.Returned, suspect, name, record.Stars, at.X, at.Y, at.Z);
+            }
+        }
     }
 
     private static void Dispatch(Heat record, WantedCrime kind, Vector3 coords)
@@ -403,7 +695,7 @@ public static class WantedSystem
 
     // ND_Core finished loading a character (through wanted_bridge.lua, which already read the saved row).
     // Heat still held in memory for that character is newer than the database, so it wins.
-    private static void OnCharacterLoaded(int serverId, int charId, bool saved, float heat, float x, float y, float z)
+    private static void OnCharacterLoaded(int serverId, int charId, bool saved, float heat, float x, float y, float z, string? reason = null)
     {
         if (serverId <= 0 || charId <= 0 || !Native.DoesPlayerExist(Targets.Id(serverId)))
         {
@@ -424,6 +716,7 @@ public static class WantedSystem
             {
                 record.Score = Math.Clamp(heat, 0f, MaxHeat);
                 record.LastKnown = new Vector3(x, y, z);
+                record.Reason = reason ?? string.Empty;
             }
         }
 
@@ -439,6 +732,7 @@ public static class WantedSystem
 
         if (record.Stars > 0)
         {
+            AlertReturned(record);
             Log.Info($"[Wanted] {Name(serverId)} ({serverId}) loaded character {charId}, who is still wanted at {record.Stars} star(s).");
         }
     }
@@ -447,7 +741,7 @@ public static class WantedSystem
     {
         if (charId > 0 && Heats.TryGetValue(charId, out var record))
         {
-            Save(record);
+            Save(record, online: false);
         }
 
         if (serverId > 0 && KeyOf.TryGetValue(serverId, out var key) && key == charId)
@@ -473,7 +767,7 @@ public static class WantedSystem
 
         if (save)
         {
-            Save(record);
+            Save(record, online: false);
         }
 
         record.ServerId = 0;
@@ -489,16 +783,13 @@ public static class WantedSystem
         }
     }
 
-    private static void Save(Heat record)
+    // online: null means "is a player on this record right now". Detach and unload pass false, because they
+    // save just before the player lets go of the record.
+    private static void Save(Heat record, bool? online = null)
     {
         if (record.CharId <= 0)
         {
             return;
-        }
-
-        if (record.ServerId > 0 && Targets.PedOf(record.ServerId) is { } ped && record.Stars > 0)
-        {
-            record.LastKnown = Native.GetEntityCoords(ped);
         }
 
         record.Dirty = false;
@@ -510,7 +801,17 @@ public static class WantedSystem
             record.Stars,
             record.LastKnown.X,
             record.LastKnown.Y,
-            record.LastKnown.Z);
+            record.LastKnown.Z,
+            record.Stars > 0 ? record.Reason : string.Empty,
+            online ?? record.ServerId > 0,
+            record.VehicleModel,
+            record.VehicleLabel,
+            record.VehiclePlate,
+            record.VehiclePrimary,
+            record.VehicleSecondary,
+            record.Spotted);
+
+        record.Spotted = false;
     }
 
     private static void Tick()
@@ -520,6 +821,7 @@ public static class WantedSystem
         if (enabled != _wasEnabled)
         {
             _wasEnabled = enabled;
+            ShareEnabled(enabled);
             OnSettingsChanged();
         }
 
@@ -565,6 +867,8 @@ public static class WantedSystem
 
                 continue;
             }
+
+            SpotByNearbyPlayers(record);
 
             var quietSince = Math.Max(record.LastSeenAt, record.LastCrimeAt);
 
@@ -614,19 +918,39 @@ public static class WantedSystem
             }
         }
 
+        ExpireIncidents(now);
+
         if (++_ticks % BroadcastEveryTicks == 0)
         {
             BroadcastSuspects(now);
         }
 
-        if (_ticks % SaveEveryTicks == 0)
+        var fullSave = _ticks % SaveEveryTicks == 0;
+        var liveSave = _ticks % LiveSaveEveryTicks == 0;
+
+        if (fullSave || liveSave)
         {
             foreach (var record in Heats.Values)
             {
-                if (record.Dirty)
+                if ((fullSave && record.Dirty) || (liveSave && record.ServerId > 0 && record.Stars > 0))
                 {
                     Save(record);
                 }
+            }
+        }
+    }
+
+    // Any other real player close enough to be a witness keeps the suspect's last-known position fresh.
+    private static void SpotByNearbyPlayers(Heat record)
+    {
+        var range = ServerConfig.Value(WantedSettings.WitnessRange);
+
+        foreach (var player in ConnectedPlayers.All())
+        {
+            if (player.ServerId != record.ServerId && Near(player.ServerId, record.ServerId, range, out var coords))
+            {
+                Spot(record, coords);
+                return;
             }
         }
     }
@@ -732,7 +1056,7 @@ public static class WantedSystem
             return;
         }
 
-        SetStars(target, 0);
+        SetStars(target, 0, string.Empty);
 
         Log.Info($"[Wanted] {Who(source)} cleared the wanted level of {Name(target)} ({target}).");
         Reply(source, $"Cleared the wanted level of {Name(target)}.");
@@ -826,15 +1150,18 @@ public static class WantedSystem
 
         stars = Math.Clamp(stars, 0, 5);
 
-        SetStars(target, stars);
+        SetStars(target, stars, stars > 0 ? (source == 0 ? "set by the console" : $"set by staff ({Name(source)})") : string.Empty);
 
         Log.Info($"[Wanted] {Who(source)} set {Name(target)} ({target}) to {stars} star(s).");
         Reply(source, $"{Name(target)} now has {stars} star(s).");
     }
 
-    private static void SetStars(int serverId, int stars)
+    private static void SetStars(int serverId, int stars, string reason)
     {
         var record = Get(serverId);
+        var before = record.Stars;
+
+        record.Reason = reason;
 
         record.Score = StarThresholds[stars];
         record.LastCrimeAt = Now();
@@ -843,10 +1170,11 @@ public static class WantedSystem
 
         if (Targets.PedOf(serverId) is { } ped)
         {
-            record.LastKnown = Native.GetEntityCoords(ped);
+            Spot(record, Native.GetEntityCoords(ped));
         }
 
         Publish(record);
+        Charged(record, before, 0);
         Save(record);
     }
 
@@ -889,7 +1217,14 @@ public static class WantedSystem
             return;
         }
 
+        var changed = stars != record.Stars;
+
         record.Stars = stars;
+
+        if (changed && record.CharId > 0)
+        {
+            Save(record);
+        }
 
         if (record.ServerId <= 0)
         {
@@ -1011,6 +1346,7 @@ public static class WantedSystem
         // Saving here covers a crash or a drop that ND_Core never reported as an unload.
         Detach(serverId, save: true);
         LastSighting.Remove(serverId);
+        VehicleLabels.Remove(serverId);
         PoliceShown.Remove(serverId);
         WitnessBursts.Forget(serverId);
     }
@@ -1094,6 +1430,23 @@ public static class WantedSystem
         }
     }
 
+    private sealed class Incident
+    {
+        public int Id { get; init; }
+
+        public long RecordKey { get; init; }
+
+        public int Suspect { get; init; }
+
+        public int Victim { get; init; }
+
+        public Vector3 Coords { get; init; }
+
+        public int ExpiresAt { get; init; }
+
+        public HashSet<int> Callers { get; } = [];
+    }
+
     private sealed class Heat
     {
         public long Key { get; init; }
@@ -1115,6 +1468,23 @@ public static class WantedSystem
         public bool OutfitBoostUsed { get; set; }
 
         public Vector3 LastKnown { get; set; }
+
+        // What put the current stars on, for the department panel. Empty once the stars are gone.
+        public string Reason { get; set; } = string.Empty;
+
+        // The vehicle at the last sighting. Empty label means on foot.
+        public string VehicleModel { get; set; } = string.Empty;
+
+        public string VehicleLabel { get; set; } = string.Empty;
+
+        public string VehiclePlate { get; set; } = string.Empty;
+
+        public int VehiclePrimary { get; set; } = -1;
+
+        public int VehicleSecondary { get; set; } = -1;
+
+        // Set when a real player saw the suspect since the last save, so the panel can tell "last seen" from "still online".
+        public bool Spotted { get; set; }
 
         public int LastCrimeAt { get; set; }
 
