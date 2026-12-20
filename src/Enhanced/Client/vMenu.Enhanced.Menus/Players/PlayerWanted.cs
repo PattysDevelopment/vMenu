@@ -10,6 +10,7 @@ using vMenu.Enhanced.Data.Ticks;
 using vMenu.Enhanced.Events;
 using vMenu.Enhanced.Localization;
 using vMenu.Enhanced.MenuFramework;
+using vMenu.Enhanced.Menus.Vehicles;
 using vMenu.Enhanced.Storage;
 using vMenu.Enhanced.Ticks;
 
@@ -66,6 +67,8 @@ public static class PlayerWanted
 
     private static string? _outfit;
 
+    private static uint _reportedModel;
+
     private static bool Enabled => ClientConfig.Value(WantedSettings.Enabled);
 
     private static bool LocalIsPolice => StateBags.Get<bool>(StateBags.LocalPlayerBag, PlayerStateKeys.LeoOnDuty);
@@ -95,6 +98,7 @@ public static class PlayerWanted
         API.OnNetEvent(WantedEvents.Dispatch, new Action<int, string, int, float, float, float, int>(OnDispatch), false);
         API.OnNetEvent(WantedEvents.Suspects, new Action<string[]>(OnSuspects), false);
         API.OnNetEvent(WantedEvents.Charged, new Action<int, int>(OnCharged), false);
+        API.OnNetEvent(WantedEvents.Returned, new Action<int, string, int, float, float, float>(OnReturned), false);
     }
 
     // NPC police stay switched off for as long as the system is on, while the fake stars show the server's count.
@@ -119,6 +123,36 @@ public static class PlayerWanted
         var stars = Math.Clamp(StateBags.Get<int>(StateBags.LocalPlayerBag, PlayerStateKeys.Wanted), 0, 5);
 
         Native.SetFakeWantedLevel(stars);
+
+        ReportVehicle(stars);
+    }
+
+    // While wanted, tell the server what we are driving, so the police and the department panel can name it.
+    // The server checks the model against the vehicle it can see us in.
+    private static void ReportVehicle(int stars)
+    {
+        var vehicle = stars > 0 ? Native.GetVehiclePedIsIn(Native.PlayerPedId(), false) : 0;
+
+        if (vehicle == 0)
+        {
+            _reportedModel = 0;
+            return;
+        }
+
+        var model = Native.GetEntityModel(vehicle);
+
+        if (model == _reportedModel)
+        {
+            return;
+        }
+
+        _reportedModel = model;
+
+        API.EmitServer(
+            WantedEvents.ReportVehicle,
+            unchecked((int)model),
+            VehicleModelNames.Resolve(model),
+            VehicleSpawning.DisplayName(model));
     }
 
     private static void StopSuppressing()
@@ -337,6 +371,38 @@ public static class PlayerWanted
         Notifications.Warning(crime == 0
             ? MenuText.Key(Loc.Wanted.ChargedByStaff, ("stars", starText))
             : MenuText.Key(Loc.Wanted.Charged, ("stars", starText), ("crime", MenuText.Key(CrimeKey((WantedCrime)crime)))));
+    }
+
+    // A character who logged off wanted has loaded back in: alert, with a dispatch blip where they were last seen.
+    private static void OnReturned(int suspect, string name, int stars, float x, float y, float z)
+    {
+        if (!Enabled)
+        {
+            return;
+        }
+
+        var player = MenuText.Literal(name);
+
+        Notifications.Warning(MenuText.Key(
+            Loc.Wanted.Returned,
+            ("player", player),
+            ("stars", MenuText.Literal(stars.ToString(CultureInfo.InvariantCulture)))));
+
+        if (x == 0f && y == 0f)
+        {
+            return;
+        }
+
+        var blip = Native.AddBlipForCoord(x, y, z);
+
+        Native.SetBlipSprite(blip, DispatchSprite);
+        Native.SetBlipColour(blip, RedBlip);
+        Native.SetBlipScale(blip, 1.1f);
+        Name(blip, MenuText.Key(Loc.Wanted.DispatchBlip, ("player", player)));
+
+        DispatchBlips.Add(blip);
+
+        _ = RemoveLaterAsync(blip, Math.Max(1, ClientConfig.Value(WantedSettings.DispatchBlipSeconds)) * 1000);
     }
 
     private static void OnDispatch(int suspect, string name, int crime, float x, float y, float z, int stars)
